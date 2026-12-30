@@ -1,0 +1,33 @@
+//code shared by the API clients
+pub mod morpho;
+pub mod pendle;
+
+use std::time::Duration;
+
+use thiserror::Error;
+
+const TIMEOUT: Duration = Duration::from_secs(20);
+
+#[derive(Debug, Error)]
+pub enum ApiError {
+    #[error("HTTP request failed: {0}")]
+    Http(#[from] reqwest::Error),
+    #[error("unexpected JSON: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("incomplete {api} list: stopped at {loaded} markets")]
+    Incomplete { api: &'static str, loaded: usize },
+    #[error("lltv_wad is not a whole number: {0:?}")]
+    BadLltv(String),
+    #[error("market state has a value that is not a whole number: {0:?}")]
+    BadState(String),
+}
+
+pub fn http_client() -> Result<reqwest::Client, ApiError> {
+    Ok(reqwest::Client::builder().timeout(TIMEOUT).build()?)
+}
+
+/// Downloads a page. Statuses like 429 and 500 become `ApiError::Http`.
+pub async fn get_text(http: &reqwest::Client, url: &str) -> Result<String, ApiError> {
+    let response = http.get(url).send().await?.error_for_status()?;
+    Ok(response.text().await?)
+}

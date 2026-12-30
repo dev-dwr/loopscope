@@ -1,0 +1,12 @@
+{
+  "data": [
+    {
+      "chain_id": 1,
+      "market_id": "0x00f01e6f516adca8e48311fcbb9e86417ea8b8067d2c584dabb9d10edb220c5d",
+      "loan_token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "collateral_token": "0x425C0bA61271e6b7A538a4C34a77ED825A81017c",
+      "lltv_wad": "915000000000000000"
+    }
+  ],
+  "cursor": null
+}

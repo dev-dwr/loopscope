@@ -1,0 +1,89 @@
+use backend::calc::{borrow_apy, utilization};
+
+/// 4% per year, as a rate per second.
+const RATE_AT_TARGET: f64 = 0.04 / (365.0 * 24.0 * 60.0 * 60.0);
+
+fn assert_close(actual: f64, expected: f64) {
+    assert!(
+        (actual - expected).abs() < 1e-6,
+        "expected {expected}, got {actual}"
+    );
+}
+
+// utilization
+
+#[test]
+fn utilization_is_the_borrowed_part_of_the_supply() {
+    // Arrange
+    let borrow = 900;
+    let supply = 1_000;
+
+    // Act
+    let result = utilization(borrow, supply);
+
+    // Assert
+    assert_close(result, 0.9);
+}
+
+#[test]
+fn utilization_of_an_empty_market_is_zero() {
+    // Arrange
+    let borrow = 0;
+    let supply = 0;
+
+    // Act
+    let result = utilization(borrow, supply);
+
+    // Assert
+    assert_close(result, 0.0);
+}
+
+// borrow_apy
+
+#[test]
+fn borrow_apy_at_90_percent_uses_the_target_rate() {
+    // Arrange
+    let utilization = 0.9;
+
+    // Act
+    let result = borrow_apy(utilization, RATE_AT_TARGET);
+
+    // Assert
+    assert_close(result, 0.040811);
+}
+
+#[test]
+fn borrow_apy_at_100_percent_uses_4_times_the_target_rate() {
+    // Arrange
+    let utilization = 1.0;
+
+    // Act
+    let result = borrow_apy(utilization, RATE_AT_TARGET);
+
+    // Assert
+    assert_close(result, 0.173511);
+}
+
+#[test]
+fn borrow_apy_at_0_percent_uses_a_quarter_of_the_target_rate() {
+    // Arrange
+    let utilization = 0.0;
+
+    // Act
+    let result = borrow_apy(utilization, RATE_AT_TARGET);
+
+    // Assert
+    assert_close(result, 0.010050);
+}
+
+#[test]
+fn borrow_apy_at_95_percent_uses_2_5_times_the_target_rate() {
+    // Arrange
+    let utilization = 0.95;
+
+    // Act
+    let result = borrow_apy(utilization, RATE_AT_TARGET);
+
+    // Assert
+    assert_close(result, 0.105171);
+}

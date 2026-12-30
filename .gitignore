@@ -1,0 +1,47 @@
+# Rust (backend)
+/backend/target/
+**/*.rs.bk
+*.pdb
+
+# Svelte / SvelteKit / Vite (frontend)
+node_modules/
+/frontend/.svelte-kit/
+/frontend/build/
+/frontend/dist/
+/frontend/.vercel/
+/frontend/.netlify/
+/frontend/.wrangler/
+/frontend/.output/
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+*.tsbuildinfo
+
+# Tests / coverage
+coverage/
+/frontend/test-results/
+/frontend/playwright-report/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+!.env.test
+
+# Logs
+*.log
+
+# Local databases (remove if you commit one on purpose)
+*.sqlite
+*.sqlite3
+*.db
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp

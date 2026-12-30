@@ -1,0 +1,18 @@
+{
+  "total": 527,
+  "limit": 100,
+  "skip": 0,
+  "results": [
+    {
+      "name": "USDe",
+      "address": "0x00b0d4645233b74fd84f39ea3df52bd0202a1448",
+      "expiry": "2027-05-31T00:00:00.000Z",
+      "pt": "1-0x2757eea99c54dcb9e319ae00f08fe841e4574450",
+      "details": {
+        "liquidity": 14948.464891529753,
+        "impliedApy": 0.0550001665723161
+      },
+      "chainId": 1
+    }
+  ]
+}
