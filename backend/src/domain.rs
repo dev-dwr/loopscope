@@ -8,6 +8,8 @@ pub struct MorphoMarket {
     pub market_id: String,
     pub loan_token: String,
     pub collateral_token: String,
+    /// The contract that prices the collateral in the loan token.
+    pub oracle: String,
     pub max_ltv: f64,
 }
 

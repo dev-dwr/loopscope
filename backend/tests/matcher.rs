@@ -2,7 +2,7 @@ use backend::domain::{
     LoanInfo, MarketState, MatchedMarket, MorphoMarket, Offer, PendleMarket, days_left,
 };
 use backend::matcher::{
-    match_markets, select_markets, select_offers, sort_by_profit, token_addresses,
+    hide_liquidated, match_markets, select_markets, select_offers, sort_by_profit, token_addresses,
 };
 use chrono::{DateTime, TimeDelta, Utc};
 
@@ -15,6 +15,7 @@ fn morpho(market_id: &str, collateral_token: &str) -> MorphoMarket {
         market_id: market_id.to_string(),
         loan_token: "0xloan".to_string(),
         collateral_token: collateral_token.to_string(),
+        oracle: "0xoracle".to_string(),
         max_ltv: 0.915,
     }
 }
@@ -237,6 +238,33 @@ fn an_offer_with_both_problems_is_counted_once() {
     // Assert
     assert_eq!(result.leverage_too_high, 1);
     assert_eq!(result.loan_too_big, 0);
+}
+
+// hide_liquidated
+
+#[test]
+fn offers_with_a_drop_of_zero_or_less_are_hidden_and_counted() {
+    // Arrange
+    let drops = [
+        ("safe", Some(0.01)),
+        ("zero", Some(0.0)),
+        ("negative", Some(-0.01)),
+        ("unknown", None),
+    ];
+    let mut offers = drops
+        .map(|(id, drop)| {
+            let mut offer = offer(id);
+            offer.drop_to_liquidation = drop;
+            offer
+        })
+        .to_vec();
+
+    // Act
+    let hidden = hide_liquidated(&mut offers);
+
+    // Assert
+    assert_eq!(offer_ids(&offers), ["safe", "unknown"]);
+    assert_eq!(hidden, 2);
 }
 
 // profit

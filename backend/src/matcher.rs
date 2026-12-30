@@ -56,19 +56,26 @@ pub struct Selection {
     pub loan_too_big: usize,
 }
 
-/// Hides offers where I would be liquidated at once or can't borrow `loan_usd`.
+/// Hides offers where the leverage is impossible or I can't borrow `loan_usd`.
 /// An offer with both problems counts as leverage too high.
 /// Offers with unknown values are kept.
 pub fn select_offers(mut offers: Vec<Offer>, loan_usd: f64) -> Selection {
-    let loaded = offers.len();
-    offers.retain(|o| o.drop_to_liquidation.is_none_or(|drop| drop > 0.0));
+    let leverage_too_high = hide_liquidated(&mut offers);
     let safe = offers.len();
     offers.retain(|o| o.loan.available_usd.is_none_or(|usd| usd >= loan_usd));
     Selection {
-        leverage_too_high: loaded - safe,
+        leverage_too_high,
         loan_too_big: safe - offers.len(),
         offers,
     }
+}
+
+/// Hides offers where I would be liquidated at once, and returns how many.
+/// Offers with an unknown drop are kept.
+pub fn hide_liquidated(offers: &mut Vec<Offer>) -> usize {
+    let loaded = offers.len();
+    offers.retain(|o| o.drop_to_liquidation.is_none_or(|drop| drop > 0.0));
+    loaded - offers.len()
 }
 
 /// Highest profit first. Offers without a profit go last.

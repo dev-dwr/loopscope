@@ -20,6 +20,7 @@ struct RawMarket {
     market_id: String,
     loan_token: String,
     collateral_token: String,
+    oracle_address: String,
     lltv_wad: String,
 }
 
@@ -56,6 +57,16 @@ struct RawPrice {
     price: Option<f64>,
 }
 
+#[derive(Deserialize)]
+struct RawOracleResponse {
+    data: RawOracle,
+}
+
+#[derive(Deserialize)]
+struct RawOracle {
+    price: Option<String>,
+}
+
 /// A full response means there may be more markets, so it counts as incomplete.
 pub fn parse_markets(json: &str) -> Result<Vec<MorphoMarket>, ApiError> {
     let raw: RawResponse = serde_json::from_str(json)?;
@@ -71,6 +82,7 @@ pub fn parse_markets(json: &str) -> Result<Vec<MorphoMarket>, ApiError> {
             Ok(MorphoMarket {
                 loan_token: normalize_address(&market.loan_token),
                 collateral_token: normalize_address(&market.collateral_token),
+                oracle: normalize_address(&market.oracle_address),
                 max_ltv: parse_lltv(&market.lltv_wad)?,
                 market_id: market.market_id,
             })
@@ -114,6 +126,20 @@ pub fn parse_price(json: &str) -> Result<Option<f64>, ApiError> {
     Ok(raw.data.price)
 }
 
+/// The raw price, not scaled yet. `None` if Morpho has no price or the price is 0.
+pub fn parse_oracle_price(json: &str) -> Result<Option<f64>, ApiError> {
+    let raw: RawOracleResponse = serde_json::from_str(json)?;
+    let Some(text) = raw.data.price else {
+        return Ok(None);
+    };
+    // The price can be bigger than a u128, so it is read as a float.
+    let is_whole = text.bytes().all(|b| b.is_ascii_digit());
+    match text.parse::<f64>() {
+        Ok(price) if is_whole => Ok((price > 0.0).then_some(price)),
+        _ => Err(ApiError::BadOraclePrice(text)),
+    }
+}
+
 pub async fn load_markets(http: &reqwest::Client) -> Result<Vec<MorphoMarket>, ApiError> {
     let url =
         format!("https://api.morpho.org/v0/blue/markets?chain_id=1&listed=true&limit={LIMIT}");
@@ -128,6 +154,14 @@ pub async fn load_token(http: &reqwest::Client, address: &str) -> Result<Token, 
 pub async fn load_price(http: &reqwest::Client, address: &str) -> Result<Option<f64>, ApiError> {
     let url = format!("https://api.morpho.org/v0/tokens/1:{address}/price");
     parse_price(&get_text(http, &url).await?)
+}
+
+pub async fn load_oracle_price(
+    http: &reqwest::Client,
+    oracle: &str,
+) -> Result<Option<f64>, ApiError> {
+    let url = format!("https://api.morpho.org/v0/oracles/1:{oracle}/state");
+    parse_oracle_price(&get_text(http, &url).await?)
 }
 
 pub async fn load_state(http: &reqwest::Client, market_id: &str) -> Result<MarketState, ApiError> {

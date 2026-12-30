@@ -18,6 +18,7 @@ fn offer() -> Offer {
                 market_id: "0x0c93c623fd2a78a2".to_string(),
                 loan_token: "0xa0b8".to_string(),
                 collateral_token: "0xaa".to_string(),
+                oracle: "0xoracle".to_string(),
                 max_ltv: 0.915,
             },
             pendle: PendleMarket {

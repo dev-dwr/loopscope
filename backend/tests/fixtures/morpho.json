@@ -5,6 +5,7 @@
       "market_id": "0x00f01e6f516adca8e48311fcbb9e86417ea8b8067d2c584dabb9d10edb220c5d",
       "loan_token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
       "collateral_token": "0x425C0bA61271e6b7A538a4C34a77ED825A81017c",
+      "oracle_address": "0x2E803b1DE0a1b283d2d894f9950C3e77beae7aBF",
       "lltv_wad": "915000000000000000"
     }
   ],

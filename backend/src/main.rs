@@ -1,11 +1,13 @@
 use std::collections::{BTreeSet, HashMap};
 use std::error::Error;
 
-use backend::calc::{debt, debt_at_expiry, drop_to_liquidation, entry_cost, ltv, raw_amount};
+use backend::calc::{
+    debt, debt_at_expiry, drop_to_liquidation, entry_cost, ltv, oracle_price, raw_amount, real_ltv,
+};
 use backend::clients::{http_client, morpho, pendle};
 use backend::domain::{LoanInfo, Offer, Token, exact_days_left};
 use backend::matcher::{
-    match_markets, select_markets, select_offers, sort_by_profit, token_addresses,
+    hide_liquidated, match_markets, select_markets, select_offers, sort_by_profit, token_addresses,
 };
 use backend::table::format_table;
 use chrono::Utc;
@@ -81,7 +83,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let mut selection = select_offers(offers, loan_usd);
-    add_swaps(&http, &mut selection.offers, &tokens, amount_usd * leverage).await;
+    // The simple drop was only for the check above. The real one needs a quote.
+    for offer in &mut selection.offers {
+        offer.drop_to_liquidation = None;
+    }
+    add_swaps(&http, &mut selection.offers, &tokens, amount_usd, loan_usd).await;
+    let liquidated = hide_liquidated(&mut selection.offers);
     sort_by_profit(&mut selection.offers, amount_usd);
 
     println!("Amount: ${amount_usd}, leverage: {leverage}x, loan: ${loan_usd}");
@@ -90,7 +97,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         selection.offers.len()
     );
     println!(
-        "Hidden: {} leverage too high, {} loan bigger than available\n",
+        "Hidden: {} leverage too high, {} loan bigger than available, {liquidated} liquidated at the oracle price\n",
         selection.leverage_too_high, selection.loan_too_big
     );
     print!(
@@ -136,14 +143,16 @@ async fn load_tokens(
 }
 
 /// Quotes the swaps into the PT and out of its payout, one at a time.
-/// Only for offers with a positive spread.
+/// Also sets the real drop to liquidation. Only for offers with a positive spread.
 /// What can't be loaded stays unknown.
 async fn add_swaps(
     http: &reqwest::Client,
     offers: &mut [Offer],
     tokens: &HashMap<String, Token>,
-    swap_usd: f64,
+    amount_usd: f64,
+    loan_usd: f64,
 ) {
+    let swap_usd = amount_usd + loan_usd;
     let mut offers: Vec<&mut Offer> = offers
         .iter_mut()
         .filter(|o| o.spread().is_some_and(|spread| spread > 0.0))
@@ -178,11 +187,40 @@ async fn add_swaps(
         let Some(pt_received) = quote_swap(http, tokens, loan_token, amount, pt).await else {
             continue;
         };
+        offer.drop_to_liquidation = load_oracle_price(http, tokens, offer)
+            .await
+            .map(|price| real_ltv(loan_usd / loan_price, pt_received, price))
+            .map(|ltv| drop_to_liquidation(ltv, offer.market.morpho.max_ltv));
         let pt_price = prices.get(pt).copied();
         offer.entry_cost = pt_price.and_then(|p| entry_cost(swap_usd, pt_received, p));
         offer.exit_value = quote_exit(http, tokens, offer, pt_received)
             .await
             .map(|received| received * loan_price);
+    }
+}
+
+/// What Morpho's oracle says one PT is worth, in the loan token.
+async fn load_oracle_price(
+    http: &reqwest::Client,
+    tokens: &HashMap<String, Token>,
+    offer: &Offer,
+) -> Option<f64> {
+    let market = &offer.market.morpho;
+    let loan_token = tokens.get(&market.loan_token)?;
+    let pt = tokens.get(&market.collateral_token)?;
+    match morpho::load_oracle_price(http, &market.oracle).await {
+        Ok(Some(raw)) => Some(oracle_price(raw, loan_token.decimals, pt.decimals)),
+        Ok(None) => {
+            eprintln!("Warning: Morpho has no oracle price for {}", pt.symbol);
+            None
+        }
+        Err(error) => {
+            eprintln!(
+                "Warning: could not load the oracle price of {}: {error}",
+                pt.symbol
+            );
+            None
+        }
     }
 }
 

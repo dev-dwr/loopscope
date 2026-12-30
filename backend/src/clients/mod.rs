@@ -21,6 +21,8 @@ pub enum ApiError {
     BadLltv(String),
     #[error("market state has a value that is not a whole number: {0:?}")]
     BadState(String),
+    #[error("oracle price is not a whole number: {0:?}")]
+    BadOraclePrice(String),
     #[error("quote has no route or a bad amount")]
     BadQuote,
 }

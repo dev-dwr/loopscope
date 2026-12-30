@@ -85,6 +85,10 @@ fn morpho_market_is_read() {
         markets[0].collateral_token,
         "0x425c0ba61271e6b7a538a4c34a77ed825a81017c"
     );
+    assert_eq!(
+        markets[0].oracle,
+        "0x2e803b1de0a1b283d2d894f9950c3e77beae7abf"
+    );
     assert_eq!(markets[0].max_ltv, 0.915);
 }
 
@@ -125,8 +129,7 @@ fn morpho_with_1000_markets_is_incomplete() {
 }
 
 fn morpho_json_with(count: usize) -> String {
-    let market =
-        r#"{"market_id":"0x1","loan_token":"0x2","collateral_token":"0x3","lltv_wad":"0"}"#;
+    let market = r#"{"market_id":"0x1","loan_token":"0x2","collateral_token":"0x3","oracle_address":"0x4","lltv_wad":"0"}"#;
     format!(r#"{{"data":[{}]}}"#, vec![market; count].join(","))
 }
 
@@ -220,6 +223,49 @@ fn price_can_be_missing() {
 
     // Assert
     assert_eq!(prices, [Some(0.9998), None]);
+}
+
+#[test]
+fn oracle_price_is_read() {
+    // Arrange
+    let json = r#"{"data":{"price":"892472000000000000000000000000000000"}}"#;
+
+    // Act
+    let price = morpho::parse_oracle_price(json).unwrap();
+
+    // Assert
+    assert_eq!(price, Some(8.92472e35));
+}
+
+#[test]
+fn oracle_price_is_unknown_when_it_is_missing_or_zero() {
+    // Arrange
+    let jsons = [
+        r#"{"data":{}}"#,
+        r#"{"data":{"price":null}}"#,
+        r#"{"data":{"price":"0"}}"#,
+    ];
+
+    // Act
+    let prices = jsons.map(|json| morpho::parse_oracle_price(json).unwrap());
+
+    // Assert
+    assert_eq!(prices, [None; 3]);
+}
+
+#[test]
+fn oracle_price_rejects_text_that_is_not_a_whole_number() {
+    // Arrange
+    let jsons =
+        ["abc", "1.5", "-1", "NaN", ""].map(|price| format!(r#"{{"data":{{"price":"{price}"}}}}"#));
+
+    // Act
+    let results = jsons.map(|json| morpho::parse_oracle_price(&json));
+
+    // Assert
+    for result in results {
+        assert!(matches!(result, Err(ApiError::BadOraclePrice(_))));
+    }
 }
 
 // pendle
