@@ -1,4 +1,6 @@
 //utilization and borrow APY
+use super::profit::DAYS_PER_YEAR;
+
 const SECONDS_PER_YEAR: f64 = 365.0 * 24.0 * 60.0 * 60.0;
 
 /// Morpho moves the rate to keep 90% of the supply borrowed.
@@ -25,4 +27,9 @@ pub fn borrow_apy(utilization: f64, rate_at_target: f64) -> f64 {
         1.0 + error * (1.0 - 1.0 / CURVE_STEEPNESS)
     };
     (rate_at_target * curve * SECONDS_PER_YEAR).exp_m1()
+}
+
+/// The APY if a debt grows this much in `days`, compounded. A `growth` of 1.1 means 10% more.
+pub fn apy_from_growth(growth: f64, days: f64) -> f64 {
+    growth.powf(DAYS_PER_YEAR / days) - 1.0
 }

@@ -1,4 +1,4 @@
-use backend::calc::{borrow_apy, utilization};
+use backend::calc::{apy_from_growth, borrow_apy, utilization};
 
 /// 4% per year, as a rate per second.
 const RATE_AT_TARGET: f64 = 0.04 / (365.0 * 24.0 * 60.0 * 60.0);
@@ -86,4 +86,19 @@ fn borrow_apy_at_95_percent_uses_2_5_times_the_target_rate() {
 
     // Assert
     assert_close(result, 0.105171);
+}
+
+// apy_from_growth
+
+/// 10% in half a year is 21% in a year, because 1.1 x 1.1 = 1.21.
+#[test]
+fn apy_from_growth_is_compounded_to_a_year() {
+    // Arrange
+    let growth = 1.1;
+
+    // Act
+    let result = apy_from_growth(growth, 182.5);
+
+    // Assert
+    assert_close(result, 0.21);
 }

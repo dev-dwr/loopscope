@@ -6,7 +6,7 @@ use backend::calc::{
     debt, debt_at_expiry, drop_to_liquidation, entry_cost, ltv, oracle_price, raw_amount, real_ltv,
 };
 use backend::clients::{http_client, morpho, pendle};
-use backend::domain::{LoanInfo, Offer, Token, exact_days_left};
+use backend::domain::{AverageRate, LoanInfo, Offer, Token, exact_days_left};
 use backend::matcher::{
     hide_liquidated, match_markets, select_markets, select_offers, sort_by_profit, token_addresses,
 };
@@ -86,6 +86,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             entry_cost: None,
             exit_value: None,
             debt_at_expiry,
+            average_rate: None,
         });
     }
 
@@ -96,6 +97,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     add_swaps(&http, &mut selection.offers, &tokens, amount_usd, loan_usd).await;
     let liquidated = hide_liquidated(&mut selection.offers);
+    add_average_rates(&http, &mut selection.offers, &tokens).await;
     sort_by_profit(&mut selection.offers, amount_usd);
 
     println!("Amount: ${amount_usd}, leverage: {leverage}x, loan: ${loan_usd}");
@@ -111,7 +113,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         "{}",
         format_table(&selection.offers, &tokens, now, amount_usd, loan_usd)
     );
-    println!("\nBefore gas. Uses today's rates and prices.");
+    println!(
+        "\nBefore gas. Uses today's rates and prices, except the rate in the average columns."
+    );
     Ok(())
 }
 
@@ -222,6 +226,32 @@ async fn add_swaps(
         offer.exit_value = quote_exit(http, tokens, offer, pt_received)
             .await
             .map(|received| received * loan_price);
+    }
+}
+
+/// Loads the average borrow rate of every offer. What can't be loaded stays unknown.
+async fn add_average_rates(
+    http: &reqwest::Client,
+    offers: &mut [Offer],
+    tokens: &HashMap<String, Token>,
+) {
+    info!("Loading average rates");
+    for offer in offers {
+        let market = &offer.market.morpho;
+        let id = &market.market_id;
+        let Some(loan_token) = tokens.get(&market.loan_token) else {
+            warn!("No average rate for {id}: unknown loan token");
+            continue;
+        };
+        match morpho::load_debt_history(http, id).await {
+            Ok(history) => {
+                offer.average_rate = AverageRate::new(&history, loan_token.decimals);
+                if offer.average_rate.is_none() {
+                    warn!("Not enough debt history for an average rate of {id}");
+                }
+            }
+            Err(error) => warn!("Could not load the debt history of {id}: {error}"),
+        }
     }
 }
 

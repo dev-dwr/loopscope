@@ -3,7 +3,7 @@ use serde::Deserialize;
 
 use super::{ApiError, get_text};
 use crate::calc::{borrow_apy, utilization};
-use crate::domain::{MarketState, MorphoMarket, Token, normalize_address};
+use crate::domain::{DebtPoint, MarketState, MorphoMarket, Token, normalize_address};
 
 const LIMIT: usize = 1000;
 
@@ -67,6 +67,18 @@ struct RawOracle {
     price: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct RawHistoryResponse {
+    data: Vec<RawDebtPoint>,
+}
+
+#[derive(Deserialize)]
+struct RawDebtPoint {
+    timestamp: i64,
+    total_borrow_assets: String,
+    total_borrow_shares: String,
+}
+
 /// A full response means there may be more markets, so it counts as incomplete.
 pub fn parse_markets(json: &str) -> Result<Vec<MorphoMarket>, ApiError> {
     let raw: RawResponse = serde_json::from_str(json)?;
@@ -108,16 +120,34 @@ pub fn parse_token(json: &str) -> Result<Token, ApiError> {
 
 pub fn parse_state(json: &str) -> Result<MarketState, ApiError> {
     let raw: RawStateResponse = serde_json::from_str(json)?;
-    let whole = |value: String| value.parse::<u128>().map_err(|_| ApiError::BadState(value));
-    let total_supply = whole(raw.data.total_supply_assets)?;
-    let total_borrow = whole(raw.data.total_borrow_assets)?;
-    let rate_at_target = whole(raw.data.rate_at_target_per_second_wad)? as f64 / WAD;
+    let total_supply = parse_whole(raw.data.total_supply_assets)?;
+    let total_borrow = parse_whole(raw.data.total_borrow_assets)?;
+    let rate_at_target = parse_whole(raw.data.rate_at_target_per_second_wad)? as f64 / WAD;
     Ok(MarketState {
         total_supply,
         total_borrow,
         borrow_apy: borrow_apy(utilization(total_borrow, total_supply), rate_at_target),
         rate_at_target,
     })
+}
+
+/// The total debt of a market over time, oldest first.
+pub fn parse_debt_history(json: &str) -> Result<Vec<DebtPoint>, ApiError> {
+    let raw: RawHistoryResponse = serde_json::from_str(json)?;
+    raw.data
+        .into_iter()
+        .map(|point| {
+            Ok(DebtPoint {
+                timestamp: point.timestamp,
+                assets: parse_whole(point.total_borrow_assets)?,
+                shares: parse_whole(point.total_borrow_shares)?,
+            })
+        })
+        .collect()
+}
+
+fn parse_whole(value: String) -> Result<u128, ApiError> {
+    value.parse().map_err(|_| ApiError::BadState(value))
 }
 
 /// The price in USD, or `None` if Morpho has no price for the token.
@@ -167,4 +197,15 @@ pub async fn load_oracle_price(
 pub async fn load_state(http: &reqwest::Client, market_id: &str) -> Result<MarketState, ApiError> {
     let url = format!("https://api.morpho.org/v0/blue/markets/1:{market_id}/state");
     parse_state(&get_text(http, &url).await?)
+}
+
+/// One point a day for about the last 30 days, and one for now.
+pub async fn load_debt_history(
+    http: &reqwest::Client,
+    market_id: &str,
+) -> Result<Vec<DebtPoint>, ApiError> {
+    let url = format!(
+        "https://api.morpho.org/v0/blue/markets/1:{market_id}/state/history?lookback=thirty_days"
+    );
+    parse_debt_history(&get_text(http, &url).await?)
 }

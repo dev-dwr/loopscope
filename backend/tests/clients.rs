@@ -213,6 +213,36 @@ fn state_rejects_bad_values() {
     assert!(matches!(results[1], Err(ApiError::Json(_))));
 }
 
+/// Shortened from a real response.
+#[test]
+fn debt_history_is_read() {
+    // Arrange
+    let json = r#"{"data":[{"timestamp":1796256000,"total_supply_assets":"1001028","total_borrow_assets":"910028","total_borrow_shares":"910000000000"}]}"#;
+
+    // Act
+    let history = morpho::parse_debt_history(json).unwrap();
+
+    // Assert
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].timestamp, 1_796_256_000);
+    assert_eq!(history[0].assets, 910_028);
+    assert_eq!(history[0].shares, 910_000_000_000);
+}
+
+#[test]
+fn debt_history_rejects_bad_values() {
+    // Arrange
+    let bad_number =
+        r#"{"data":[{"timestamp":1,"total_borrow_assets":"1.5","total_borrow_shares":"1"}]}"#;
+
+    // Act
+    let results = [bad_number, "{}"].map(morpho::parse_debt_history);
+
+    // Assert
+    assert!(matches!(results[0], Err(ApiError::BadState(_))));
+    assert!(matches!(results[1], Err(ApiError::Json(_))));
+}
+
 #[test]
 fn price_can_be_missing() {
     // Arrange

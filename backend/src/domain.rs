@@ -1,7 +1,15 @@
 //our own market types, addresses are always normalized
 use chrono::{DateTime, Utc};
 
-use crate::calc::{borrow_apy, break_even_apy, profit, profit_at_double_rate, utilization};
+use crate::calc::{
+    apy_from_growth, borrow_apy, break_even_apy, debt_at_expiry, profit, profit_at_double_rate,
+    utilization,
+};
+
+const SECONDS_PER_DAY: f64 = 24.0 * 60.0 * 60.0;
+
+/// How far back the average borrow rate goes.
+const AVERAGE_DAYS: f64 = 30.0;
 
 #[derive(Debug, Clone)]
 pub struct MorphoMarket {
@@ -82,7 +90,56 @@ impl LoanInfo {
     }
 }
 
-/// A market ready to be shown. All values are in USD, except the drop.
+/// The total debt of a market at one moment, in the loan token's smallest unit.
+#[derive(Debug, Clone)]
+pub struct DebtPoint {
+    /// In seconds.
+    pub timestamp: i64,
+    pub assets: u128,
+    pub shares: u128,
+}
+
+impl DebtPoint {
+    /// What one share of the debt is worth. It only grows by interest.
+    /// Morpho adds 1 to the assets and 10^6 to the shares.
+    fn share_price(&self) -> f64 {
+        (self.assets as f64 + 1.0) / (self.shares as f64 + 1e6)
+    }
+}
+
+/// The borrow APY of the past, as a fraction. Does not include my loan.
+#[derive(Debug, Clone, Copy)]
+pub struct AverageRate {
+    pub apy: f64,
+    /// How many days it covers.
+    pub days: f64,
+}
+
+impl AverageRate {
+    /// Covers about 30 days, or less for a younger market. `history` is oldest first.
+    /// The start is skipped while the debt is below one token, where rounding is too big.
+    pub fn new(history: &[DebtPoint], decimals: u8) -> Option<Self> {
+        let one_token = 10u128.pow(decimals.into());
+        let last = history.last()?;
+        let days_ago = |p: &DebtPoint| (last.timestamp - p.timestamp) as f64 / SECONDS_PER_DAY;
+        let (first, days) = history
+            .iter()
+            .skip_while(|p| p.assets < one_token)
+            .map(|p| (p, days_ago(p)))
+            .filter(|(_, days)| *days > 0.0)
+            .min_by(|(_, a), (_, b)| {
+                let distance = |days: f64| (days - AVERAGE_DAYS).abs();
+                distance(*a).total_cmp(&distance(*b))
+            })?;
+        let growth = last.share_price() / first.share_price();
+        Some(AverageRate {
+            apy: apy_from_growth(growth, days),
+            days,
+        })
+    }
+}
+
+/// A market ready to be shown. All values are in USD, except the drop and the average rate.
 #[derive(Debug, Clone)]
 pub struct Offer {
     pub market: MatchedMarket,
@@ -92,6 +149,7 @@ pub struct Offer {
     /// What the payout is worth after I swap it into the loan token.
     pub exit_value: Option<f64>,
     pub debt_at_expiry: Option<f64>,
+    pub average_rate: Option<AverageRate>,
 }
 
 impl Offer {
@@ -125,6 +183,13 @@ impl Offer {
             days,
         ))
     }
+
+    /// `None` if the profit or the average rate is unknown.
+    pub fn profit_at_average_rate(&self, amount_usd: f64, loan_usd: f64, days: f64) -> Option<f64> {
+        self.profit(amount_usd)?;
+        let debt = debt_at_expiry(loan_usd, self.average_rate?.apy, days);
+        Some(profit(self.exit_value?, debt, amount_usd))
+    }
 }
 
 /// Removes Pendle's "1-" chain prefix and lowercases, so addresses can be compared.
@@ -139,5 +204,5 @@ pub fn days_left(expiry: DateTime<Utc>, now: DateTime<Utc>) -> i64 {
 
 /// Days until expiry with the part of the last day. For calculations.
 pub fn exact_days_left(expiry: DateTime<Utc>, now: DateTime<Utc>) -> f64 {
-    (expiry - now).num_seconds() as f64 / (24.0 * 60.0 * 60.0)
+    (expiry - now).num_seconds() as f64 / SECONDS_PER_DAY
 }

@@ -1,5 +1,5 @@
 use backend::domain::{
-    LoanInfo, MarketState, MatchedMarket, MorphoMarket, Offer, PendleMarket, days_left,
+    AverageRate, LoanInfo, MarketState, MatchedMarket, MorphoMarket, Offer, PendleMarket, days_left,
 };
 use backend::matcher::{
     hide_liquidated, match_markets, select_markets, select_offers, sort_by_profit, token_addresses,
@@ -169,6 +169,7 @@ fn offer(market_id: &str) -> Offer {
         entry_cost: None,
         exit_value: None,
         debt_at_expiry: None,
+        average_rate: None,
     }
 }
 
@@ -299,6 +300,46 @@ fn profit_is_unknown_when_any_value_is_missing() {
     // Assert
     assert_eq!(known, Some(30.0));
     assert_eq!(unknown, [None; 4]);
+}
+
+/// 5% on $4,000 for a year is a debt of $4,200.
+#[test]
+fn profit_at_average_rate_uses_the_average_apy() {
+    // Arrange
+    let offer = Offer {
+        average_rate: Some(AverageRate {
+            apy: 0.05,
+            days: 30.0,
+        }),
+        ..complete_offer("m1", 5_500.0)
+    };
+
+    // Act
+    let result = offer.profit_at_average_rate(AMOUNT_USD, LOAN_USD, 365.0);
+
+    // Assert
+    assert!((result.unwrap() - 300.0).abs() < 1e-6);
+}
+
+#[test]
+fn profit_at_average_rate_is_unknown_when_the_average_or_the_profit_is() {
+    // Arrange
+    let no_average = complete_offer("m1", 5_500.0);
+    let no_profit = Offer {
+        average_rate: Some(AverageRate {
+            apy: 0.05,
+            days: 30.0,
+        }),
+        entry_cost: None,
+        ..complete_offer("m2", 5_500.0)
+    };
+
+    // Act
+    let results =
+        [no_average, no_profit].map(|o| o.profit_at_average_rate(AMOUNT_USD, LOAN_USD, 365.0));
+
+    // Assert
+    assert_eq!(results, [None; 2]);
 }
 
 #[test]

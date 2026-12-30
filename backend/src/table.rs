@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 
 use crate::calc::profit_per_year;
-use crate::domain::{MatchedMarket, Offer, Token, days_left, exact_days_left};
+use crate::domain::{AverageRate, MatchedMarket, Offer, Token, days_left, exact_days_left};
 
-const HEADER: [&str; 12] = [
+const HEADER: [&str; 14] = [
     "PT",
     "Loan token",
     "Days left",
@@ -19,6 +19,8 @@ const HEADER: [&str; 12] = [
     "Per year",
     "Break-even APY",
     "Profit at 2x rate",
+    "Avg APY",
+    "Profit at avg",
 ];
 
 /// A PT that is not in `tokens` is shown by its Pendle name, a loan token by address,
@@ -71,6 +73,7 @@ fn format_row(
     let per_year = profit.map(|p| profit_per_year(p, amount_usd, days));
     let break_even_apy = offer.break_even_apy(amount_usd, loan_usd, days);
     let profit_at_double_rate = offer.profit_at_double_rate(amount_usd, loan_usd, days);
+    let profit_at_average_rate = offer.profit_at_average_rate(amount_usd, loan_usd, days);
     let symbol = |address: &String, fallback: &String| match tokens.get(address) {
         Some(token) => token.symbol.clone(),
         None => fallback.clone(),
@@ -88,7 +91,14 @@ fn format_row(
         or_dash(per_year.map(format_percent)),
         or_dash(break_even_apy.map(format_percent)),
         or_dash(profit_at_double_rate.map(format_usd)),
+        or_dash(offer.average_rate.map(format_average_rate)),
+        or_dash(profit_at_average_rate.map(format_usd)),
     ]
+}
+
+/// Shows the APY and the days it covers, like "5.83% (28d)".
+fn format_average_rate(rate: AverageRate) -> String {
+    format!("{} ({:.0}d)", format_percent(rate.apy), rate.days)
 }
 
 fn format_percent(fraction: f64) -> String {

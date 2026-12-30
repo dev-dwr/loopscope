@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use backend::domain::{LoanInfo, MatchedMarket, MorphoMarket, Offer, PendleMarket, Token};
+use backend::domain::{
+    AverageRate, LoanInfo, MatchedMarket, MorphoMarket, Offer, PendleMarket, Token,
+};
 use backend::table::format_table;
 use chrono::{DateTime, TimeDelta, Utc};
 
@@ -36,6 +38,7 @@ fn offer() -> Offer {
         entry_cost: None,
         exit_value: None,
         debt_at_expiry: None,
+        average_rate: None,
     }
 }
 
@@ -44,9 +47,7 @@ fn first_row(table: &str) -> Vec<&str> {
     table.lines().nth(2).unwrap().split_whitespace().collect()
 }
 
-#[test]
-fn row_shows_every_value() {
-    // Arrange
+fn tokens() -> HashMap<String, Token> {
     let usdc = Token {
         symbol: "USDC".to_string(),
         decimals: 6,
@@ -55,8 +56,11 @@ fn row_shows_every_value() {
         symbol: "PT-siUSD-7JAN2027".to_string(),
         decimals: 18,
     };
-    let tokens = HashMap::from([("0xa0b8".to_string(), usdc), ("0xaa".to_string(), pt)]);
-    let offer = Offer {
+    HashMap::from([("0xa0b8".to_string(), usdc), ("0xaa".to_string(), pt)])
+}
+
+fn complete_offer() -> Offer {
+    Offer {
         loan: LoanInfo {
             apy_after_loan: Some(0.08696),
             available_usd: Some(320_524.0),
@@ -65,11 +69,21 @@ fn row_shows_every_value() {
         entry_cost: Some(6.4024),
         exit_value: Some(5_079.77),
         debt_at_expiry: Some(4_004.61),
+        average_rate: Some(AverageRate {
+            apy: 0.060445,
+            days: 27.77,
+        }),
         ..offer()
-    };
+    }
+}
+
+#[test]
+fn row_shows_every_value() {
+    // Arrange
+    let offer = complete_offer();
 
     // Act
-    let table = format_table(&[offer], &tokens, now(), AMOUNT_USD, LOAN_USD);
+    let table = format_table(&[offer], &tokens(), now(), AMOUNT_USD, LOAN_USD);
 
     // Assert
     assert_eq!(
@@ -86,9 +100,30 @@ fn row_shows_every_value() {
             "$75.16",
             "544.13%",
             "317.69%",
-            "$70.90"
+            "$70.90",
+            "6.04%",
+            "(28d)",
+            "$76.53"
         ]
     );
+}
+
+#[test]
+fn missing_average_rate_shows_dashes_only_in_its_two_columns() {
+    // Arrange
+    let offer = Offer {
+        average_rate: None,
+        ..complete_offer()
+    };
+
+    // Act
+    let table = format_table(&[offer], &tokens(), now(), AMOUNT_USD, LOAN_USD);
+
+    // Assert
+    let row = first_row(&table);
+    assert!(!row[..12].contains(&"-"));
+    assert_eq!(row[8], "$75.16");
+    assert_eq!(row[12..], ["-", "-"]);
 }
 
 #[test]
@@ -103,7 +138,7 @@ fn missing_values_show_the_pendle_name_the_loan_address_and_dashes() {
     assert_eq!(
         first_row(&table),
         [
-            "siUSD", "0xa0b8", "5", "-", "-", "-", "-", "-", "-", "-", "-", "-"
+            "siUSD", "0xa0b8", "5", "-", "-", "-", "-", "-", "-", "-", "-", "-", "-", "-"
         ]
     );
 }
