@@ -35,11 +35,15 @@ pub fn select_markets(
     matches
 }
 
-/// The loan and collateral token addresses, each one once.
+/// The loan, collateral and payout token addresses, each one once.
 pub fn token_addresses(matches: &[MatchedMarket]) -> BTreeSet<String> {
     matches
         .iter()
-        .flat_map(|m| [&m.morpho.loan_token, &m.morpho.collateral_token])
+        .flat_map(|m| {
+            [&m.morpho.loan_token, &m.morpho.collateral_token]
+                .into_iter()
+                .chain(&m.pendle.payout_token)
+        })
         .cloned()
         .collect()
 }
@@ -54,18 +58,21 @@ pub struct Selection {
 
 /// Hides offers where I would be liquidated at once or can't borrow `loan_usd`.
 /// An offer with both problems counts as leverage too high.
-/// Highest spread first. Offers with unknown values are kept, those without a spread go last.
+/// Offers with unknown values are kept.
 pub fn select_offers(mut offers: Vec<Offer>, loan_usd: f64) -> Selection {
     let loaded = offers.len();
     offers.retain(|o| o.drop_to_liquidation.is_none_or(|drop| drop > 0.0));
     let safe = offers.len();
     offers.retain(|o| o.loan.available_usd.is_none_or(|usd| usd >= loan_usd));
-
-    let spread = |o: &Offer| o.spread().unwrap_or(f64::NEG_INFINITY);
-    offers.sort_by(|a, b| spread(b).total_cmp(&spread(a)));
     Selection {
         leverage_too_high: loaded - safe,
         loan_too_big: safe - offers.len(),
         offers,
     }
+}
+
+/// Highest profit first. Offers without a profit go last.
+pub fn sort_by_profit(offers: &mut [Offer], amount_usd: f64) {
+    let profit = |o: &Offer| o.profit(amount_usd).unwrap_or(f64::NEG_INFINITY);
+    offers.sort_by(|a, b| profit(b).total_cmp(&profit(a)));
 }

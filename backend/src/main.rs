@@ -1,10 +1,12 @@
 use std::collections::{BTreeSet, HashMap};
 use std::error::Error;
 
-use backend::calc::{debt, drop_to_liquidation, ltv};
+use backend::calc::{debt, debt_at_expiry, drop_to_liquidation, entry_cost, ltv, raw_amount};
 use backend::clients::{http_client, morpho, pendle};
-use backend::domain::{LoanInfo, Offer};
-use backend::matcher::{match_markets, select_markets, select_offers, token_addresses};
+use backend::domain::{LoanInfo, Offer, Token, exact_days_left};
+use backend::matcher::{
+    match_markets, select_markets, select_offers, sort_by_profit, token_addresses,
+};
 use backend::table::format_table;
 use chrono::Utc;
 
@@ -17,8 +19,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let Some((amount_usd, leverage)) = parse_args(&args) else {
         stop("Usage: cargo run <amount_usd> <leverage>");
     };
-    let loan_usd = debt(amount_usd, leverage).unwrap_or_else(|error| stop(&error.to_string()));
-    let my_ltv = ltv(leverage)?;
+    if amount_usd <= 0.0 {
+        stop(&format!("amount must be above 0, got {amount_usd}"));
+    }
+    if leverage < 1.0 {
+        stop(&format!("leverage must be 1 or more, got {leverage}"));
+    }
+    let loan_usd = debt(amount_usd, leverage);
+    let my_ltv = ltv(leverage);
 
     let http = http_client()?;
     let morpho_markets = morpho::load_markets(&http).await?;
@@ -29,15 +37,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let now = Utc::now();
     let markets = select_markets(matches, now, MIN_DAYS);
 
-    let mut tokens = HashMap::new();
-    for address in token_addresses(&markets) {
-        match morpho::load_token(&http, &address).await {
-            Ok(token) => {
-                tokens.insert(address, token);
-            }
-            Err(error) => eprintln!("Warning: could not load token {address}: {error}"),
-        }
-    }
+    let tokens = load_tokens(&http, token_addresses(&markets)).await;
 
     let mut prices = HashMap::new();
     let loan_tokens: BTreeSet<&String> = markets.iter().map(|m| &m.morpho.loan_token).collect();
@@ -65,15 +65,25 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 LoanInfo::default()
             }
         };
-        let drop_to_liquidation = drop_to_liquidation(my_ltv, market.morpho.max_ltv).ok();
+        let drop_to_liquidation = drop_to_liquidation(my_ltv, market.morpho.max_ltv);
+        let days = exact_days_left(market.pendle.expiry, now);
+        let debt_at_expiry = loan
+            .apy_after_loan
+            .map(|apy| debt_at_expiry(loan_usd, apy, days));
         offers.push(Offer {
             market,
             loan,
-            drop_to_liquidation,
+            drop_to_liquidation: Some(drop_to_liquidation),
+            entry_cost: None,
+            exit_value: None,
+            debt_at_expiry,
         });
     }
 
-    let selection = select_offers(offers, loan_usd);
+    let mut selection = select_offers(offers, loan_usd);
+    add_swaps(&http, &mut selection.offers, &tokens, amount_usd * leverage).await;
+    sort_by_profit(&mut selection.offers, amount_usd);
+
     println!("Amount: ${amount_usd}, leverage: {leverage}x, loan: ${loan_usd}");
     println!(
         "{} markets with more than {MIN_DAYS} days left",
@@ -83,11 +93,141 @@ async fn main() -> Result<(), Box<dyn Error>> {
         "Hidden: {} leverage too high, {} loan bigger than available\n",
         selection.leverage_too_high, selection.loan_too_big
     );
-    print!("{}", format_table(&selection.offers, &tokens, now));
+    print!(
+        "{}",
+        format_table(&selection.offers, &tokens, now, amount_usd)
+    );
+    println!("\nBefore gas. Uses today's rates and prices.");
     Ok(())
 }
 
-/// The amount and the leverage, or `None` unless there are exactly two numbers.
+/// Loads tokens from Morpho, and the ones it can't give me from Pendle's token list.
+async fn load_tokens(
+    http: &reqwest::Client,
+    addresses: BTreeSet<String>,
+) -> HashMap<String, Token> {
+    let mut tokens = HashMap::new();
+    let mut missing = Vec::new();
+    for address in addresses {
+        match morpho::load_token(http, &address).await {
+            Ok(token) => {
+                tokens.insert(address, token);
+            }
+            Err(error) => missing.push((address, error)),
+        }
+    }
+    if missing.is_empty() {
+        return tokens;
+    }
+
+    let mut pendle_tokens = pendle::load_tokens(http).await.unwrap_or_else(|error| {
+        eprintln!("Warning: could not load Pendle's token list: {error}");
+        HashMap::new()
+    });
+    for (address, error) in missing {
+        match pendle_tokens.remove(&address) {
+            Some(token) => {
+                tokens.insert(address, token);
+            }
+            None => eprintln!("Warning: could not load token {address}: {error}"),
+        }
+    }
+    tokens
+}
+
+/// Quotes the swaps into the PT and out of its payout, one at a time.
+/// Only for offers with a positive spread.
+/// What can't be loaded stays unknown.
+async fn add_swaps(
+    http: &reqwest::Client,
+    offers: &mut [Offer],
+    tokens: &HashMap<String, Token>,
+    swap_usd: f64,
+) {
+    let mut offers: Vec<&mut Offer> = offers
+        .iter_mut()
+        .filter(|o| o.spread().is_some_and(|spread| spread > 0.0))
+        .collect();
+    if offers.is_empty() {
+        return;
+    }
+
+    let addresses: BTreeSet<String> = offers
+        .iter()
+        .flat_map(|o| [&o.market.morpho.loan_token, &o.market.pendle.pt])
+        .cloned()
+        .collect();
+    let prices = match pendle::load_prices(http, &addresses).await {
+        Ok(prices) => prices,
+        Err(error) => {
+            eprintln!("Warning: could not load Pendle prices: {error}");
+            return;
+        }
+    };
+    for address in addresses.iter().filter(|a| !prices.contains_key(*a)) {
+        eprintln!("Warning: Pendle has no price for token {address}");
+    }
+
+    for offer in &mut offers {
+        let loan_token = &offer.market.morpho.loan_token;
+        let pt = &offer.market.pendle.pt;
+        let Some(&loan_price) = prices.get(loan_token) else {
+            continue;
+        };
+        let amount = (swap_usd, loan_price);
+        let Some(pt_received) = quote_swap(http, tokens, loan_token, amount, pt).await else {
+            continue;
+        };
+        let pt_price = prices.get(pt).copied();
+        offer.entry_cost = pt_price.and_then(|p| entry_cost(swap_usd, pt_received, p));
+        offer.exit_value = quote_exit(http, tokens, offer, pt_received)
+            .await
+            .map(|received| received * loan_price);
+    }
+}
+
+/// The loan tokens I get for the PT at expiry, at today's prices.
+async fn quote_exit(
+    http: &reqwest::Client,
+    tokens: &HashMap<String, Token>,
+    offer: &Offer,
+    pt_received: f64,
+) -> Option<f64> {
+    let pendle = &offer.market.pendle;
+    let loan_token = &offer.market.morpho.loan_token;
+    let (Some(payout_token), Some(rate)) = (&pendle.payout_token, pendle.payout_rate) else {
+        eprintln!("Warning: no known payout for {}", pendle.name);
+        return None;
+    };
+    if payout_token == loan_token {
+        return (rate > 0.0).then_some(pt_received / rate);
+    }
+    quote_swap(http, tokens, payout_token, (pt_received, rate), loan_token).await
+}
+
+/// How many `to` tokens I get. The amount of `from` is given as a value and the value of one token.
+async fn quote_swap(
+    http: &reqwest::Client,
+    tokens: &HashMap<String, Token>,
+    from: &str,
+    (value, price): (f64, f64),
+    to: &str,
+) -> Option<f64> {
+    let (from_token, to_token) = (tokens.get(from)?, tokens.get(to)?);
+    let amount = raw_amount(value, price, from_token.decimals)?;
+    match pendle::load_quote(http, from, amount, to).await {
+        Ok(raw) => Some(raw as f64 / 10f64.powi(to_token.decimals.into())),
+        Err(error) => {
+            eprintln!(
+                "Warning: could not get a quote from {} to {}: {error}",
+                from_token.symbol, to_token.symbol
+            );
+            None
+        }
+    }
+}
+
+/// The amount and the leverage, or `None` unless there are exactly two finite numbers.
 fn parse_args(args: &[String]) -> Option<(f64, f64)> {
     let [amount_usd, leverage] = args else {
         return None;

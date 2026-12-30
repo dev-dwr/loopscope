@@ -1,7 +1,9 @@
 use backend::domain::{
     LoanInfo, MarketState, MatchedMarket, MorphoMarket, Offer, PendleMarket, days_left,
 };
-use backend::matcher::{match_markets, select_markets, select_offers, token_addresses};
+use backend::matcher::{
+    match_markets, select_markets, select_offers, sort_by_profit, token_addresses,
+};
 use chrono::{DateTime, TimeDelta, Utc};
 
 fn now() -> DateTime<Utc> {
@@ -24,7 +26,8 @@ fn pendle(address: &str, pt: &str) -> PendleMarket {
         expiry: now() + TimeDelta::days(30),
         pt: pt.to_string(),
         pt_yield: Some(0.05),
-        pool_usd: Some(1_000_000.0),
+        payout_token: Some("0xpayout".to_string()),
+        payout_rate: Some(1.1),
     }
 }
 
@@ -137,16 +140,20 @@ fn days_left_are_rounded_down() {
 // token_addresses
 
 #[test]
-fn each_loan_and_collateral_token_is_listed_once() {
+fn each_loan_collateral_and_payout_token_is_listed_once() {
     // Arrange
     let mut matches = ["m1", "m2", "m3"].map(|id| matched(id, TimeDelta::days(30)));
     matches[2].morpho.loan_token = "0xother".to_string();
+    matches[2].pendle.payout_token = None;
 
     // Act
     let result = token_addresses(&matches);
 
     // Assert
-    assert_eq!(Vec::from_iter(result), ["0xaa", "0xloan", "0xother"]);
+    assert_eq!(
+        Vec::from_iter(result),
+        ["0xaa", "0xloan", "0xother", "0xpayout"]
+    );
 }
 
 // select_offers
@@ -158,6 +165,9 @@ fn offer(market_id: &str) -> Offer {
         market: matched(market_id, TimeDelta::days(30)),
         loan: LoanInfo::default(),
         drop_to_liquidation: None,
+        entry_cost: None,
+        exit_value: None,
+        debt_at_expiry: None,
     }
 }
 
@@ -166,24 +176,6 @@ fn offer_ids(offers: &[Offer]) -> Vec<&str> {
         .iter()
         .map(|o| o.market.morpho.market_id.as_str())
         .collect()
-}
-
-#[test]
-fn offers_are_sorted_by_the_spread_after_my_loan() {
-    // Arrange
-    let mut low = offer("low");
-    low.loan.borrow_apy = Some(0.01);
-    low.loan.apy_after_loan = Some(0.09);
-    let mut high = offer("high");
-    high.loan.borrow_apy = Some(0.02);
-    high.loan.apy_after_loan = Some(0.03);
-    let offers = vec![offer("unknown"), low, high];
-
-    // Act
-    let result = select_offers(offers, LOAN_USD);
-
-    // Assert
-    assert_eq!(offer_ids(&result.offers), ["high", "low", "unknown"]);
 }
 
 #[test]
@@ -247,6 +239,57 @@ fn an_offer_with_both_problems_is_counted_once() {
     assert_eq!(result.loan_too_big, 0);
 }
 
+// profit
+
+const AMOUNT_USD: f64 = 1_000.0;
+
+/// Every value is known, and the profit is the exit value minus $5,000.
+fn complete_offer(market_id: &str, exit_value: f64) -> Offer {
+    Offer {
+        drop_to_liquidation: Some(0.1),
+        entry_cost: Some(5.0),
+        exit_value: Some(exit_value),
+        debt_at_expiry: Some(4_000.0),
+        ..offer(market_id)
+    }
+}
+
+#[test]
+fn profit_is_unknown_when_any_value_is_missing() {
+    // Arrange
+    let complete = complete_offer("complete", 5_030.0);
+    let mut incomplete = [(); 4].map(|_| complete.clone());
+    incomplete[0].drop_to_liquidation = None;
+    incomplete[1].entry_cost = None;
+    incomplete[2].exit_value = None;
+    incomplete[3].debt_at_expiry = None;
+
+    // Act
+    let known = complete.profit(AMOUNT_USD);
+    let unknown = incomplete.map(|o| o.profit(AMOUNT_USD));
+
+    // Assert
+    assert_eq!(known, Some(30.0));
+    assert_eq!(unknown, [None; 4]);
+}
+
+#[test]
+fn offers_are_sorted_by_profit_and_unknown_goes_last() {
+    // Arrange
+    let mut offers = vec![
+        offer("unknown"),
+        complete_offer("loss", 4_990.0),
+        complete_offer("high", 5_030.0),
+        complete_offer("low", 5_010.0),
+    ];
+
+    // Act
+    sort_by_profit(&mut offers, AMOUNT_USD);
+
+    // Assert
+    assert_eq!(offer_ids(&offers), ["high", "low", "loss", "unknown"]);
+}
+
 // LoanInfo
 
 /// Half of 10,000 tokens is borrowed, and the target rate is 4% per year.
@@ -269,7 +312,6 @@ fn available_is_supply_minus_borrow_in_usd() {
     let result = LoanInfo::new(&state, Some(6), Some(0.5), LOAN_USD);
 
     // Assert
-    assert_eq!(result.total_supply, Some(10_000.0));
     assert_eq!(result.available_usd, Some(2_500.0));
 }
 
@@ -301,6 +343,5 @@ fn usd_values_are_unknown_without_decimals_or_a_price() {
     for result in results {
         assert_eq!(result.available_usd, None);
         assert_eq!(result.apy_after_loan, None);
-        assert_eq!(result.borrow_apy, Some(0.03));
     }
 }

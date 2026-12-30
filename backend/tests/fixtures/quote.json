@@ -1,0 +1,35 @@
+{
+  "action": "swap",
+  "inputs": [
+    {
+      "token": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "amount": "5000654435"
+    }
+  ],
+  "routes": [
+    {
+      "outputs": [
+        {
+          "token": "0x5fa2b8e778eefc416811cd13322fac6eb36f29e0",
+          "amount": "5161116919127059139582"
+        }
+      ],
+      "data": {
+        "aggregatorType": "KYBERSWAP",
+        "priceImpact": -0.0012364550840036313
+      }
+    },
+    {
+      "outputs": [
+        {
+          "token": "0x5fa2b8e778eefc416811cd13322fac6eb36f29e0",
+          "amount": "5160824906097165640157"
+        }
+      ],
+      "data": {
+        "aggregatorType": "OKX",
+        "priceImpact": -0.0012929645515214897
+      }
+    }
+  ]
+}

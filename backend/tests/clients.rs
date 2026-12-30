@@ -2,12 +2,13 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::thread;
 
-use backend::clients::{ApiError, get_text, http_client, morpho, pendle};
+use backend::clients::{ApiError, get_text, http_client, morpho, pendle, post_json};
 use backend::domain::{PendleMarket, normalize_address};
 use chrono::{DateTime, Utc};
 
 const MORPHO_JSON: &str = include_str!("fixtures/morpho.json");
 const PENDLE_JSON: &str = include_str!("fixtures/pendle.json");
+const QUOTE_JSON: &str = include_str!("fixtures/quote.json");
 const TOKEN_JSON: &str = include_str!("fixtures/token.json");
 
 fn pendle_market() -> PendleMarket {
@@ -17,7 +18,8 @@ fn pendle_market() -> PendleMarket {
         expiry: "2027-05-31T00:00:00Z".parse().unwrap(),
         pt: "0xab".to_string(),
         pt_yield: None,
-        pool_usd: None,
+        payout_token: None,
+        payout_rate: None,
     }
 }
 
@@ -243,7 +245,11 @@ fn pendle_page_is_read() {
         "2027-05-31T00:00:00Z".parse::<DateTime<Utc>>().unwrap()
     );
     assert_close(page.markets[0].pt_yield.unwrap(), 0.0550001665723161);
-    assert_close(page.markets[0].pool_usd.unwrap(), 14948.464891529753);
+    assert_eq!(
+        page.markets[0].payout_token.as_deref(),
+        Some("0x4c9edd5852cd905f086c759e8383e09bff1e68b3")
+    );
+    assert_eq!(page.markets[0].payout_rate, Some(1.0));
     assert_eq!(
         page.markets[0].pt,
         "0x2757eea99c54dcb9e319ae00f08fe841e4574450"
@@ -251,13 +257,16 @@ fn pendle_page_is_read() {
 }
 
 #[test]
-fn missing_yield_and_pool_are_none() {
+fn missing_yield_and_payout_are_none() {
     // Arrange
     let details = [
         "",
         r#","details":null"#,
         r#","details":{}"#,
-        r#","details":{"impliedApy":null,"liquidity":null}"#,
+        r#","details":{"impliedApy":null},"marketInfo":null"#,
+        r#","marketInfo":{}"#,
+        r#","marketInfo":{"conversionRate":null}"#,
+        r#","marketInfo":{"conversionRate":{"rate":null}}"#,
     ];
     let pages = details.map(|details| {
         format!(
@@ -271,8 +280,28 @@ fn missing_yield_and_pool_are_none() {
     // Assert
     for page in results {
         assert_eq!(page.markets[0].pt_yield, None);
-        assert_eq!(page.markets[0].pool_usd, None);
+        assert_eq!(page.markets[0].payout_token, None);
+        assert_eq!(page.markets[0].payout_rate, None);
     }
+}
+
+/// ONyc has an underlying asset that I can't redeem to.
+#[test]
+fn payout_token_must_be_one_of_the_output_tokens() {
+    // Arrange
+    let output_tokens = [r#""1-0xcc","1-0xAB""#, r#""1-0xcc""#, ""];
+    let pages = output_tokens.map(|tokens| {
+        format!(
+            r#"{{"total":1,"results":[{{"name":"ONyc","address":"0x1","expiry":"2027-01-14T00:00:00.000Z","pt":"1-0x2","underlyingAsset":"1-0xab","outputTokens":[{tokens}]}}]}}"#
+        )
+    });
+
+    // Act
+    let results = pages.map(|json| pendle::parse_page(&json).unwrap());
+
+    // Assert
+    let payouts = results.map(|page| page.markets[0].payout_token.clone());
+    assert_eq!(payouts, [Some("0xab".to_string()), None, None]);
 }
 
 #[test]
@@ -318,6 +347,141 @@ fn pendle_empty_page_before_total_is_incomplete() {
 
     // Assert
     assert!(matches!(result, Err(ApiError::Incomplete { .. })));
+}
+
+// pendle prices and quotes
+
+#[test]
+fn prices_are_read_by_normalized_address() {
+    // Arrange
+    let json = r#"{"prices":{"1-0xAB":0.9675,"1-0xcd":null,"1-0xef":0},"total":3,"skip":0}"#;
+
+    // Act
+    let prices = pendle::parse_prices(json).unwrap();
+
+    // Assert
+    assert_eq!(prices.len(), 1);
+    assert_eq!(prices["0xab"], 0.9675);
+}
+
+#[test]
+fn quote_request_has_the_amount_both_tokens_and_only_kyberswap() {
+    // Arrange
+    let from = "0xloan";
+    let to = "0xpt";
+
+    // Act
+    let body = pendle::quote_request(from, 5_000_654_435, to);
+
+    // Assert
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["inputs"][0]["token"], "0xloan");
+    assert_eq!(json["inputs"][0]["amount"], "5000654435");
+    assert_eq!(json["outputs"][0], "0xpt");
+    assert_eq!(json["aggregators"], serde_json::json!(["kyberswap"]));
+}
+
+#[test]
+fn quote_is_the_output_of_the_best_route() {
+    // Arrange
+    let json = QUOTE_JSON;
+
+    // Act
+    let received = pendle::parse_quote(json).unwrap();
+
+    // Assert
+    assert_eq!(received, 5_161_116_919_127_059_139_582);
+}
+
+#[test]
+fn quote_rejects_missing_routes_and_bad_amounts() {
+    // Arrange
+    let jsons = [
+        r#"{"routes":[]}"#,
+        r#"{"routes":[{"outputs":[]}]}"#,
+        r#"{"routes":[{"outputs":[{"amount":"1.5"}]}]}"#,
+    ];
+
+    // Act
+    let results = jsons.map(pendle::parse_quote);
+
+    // Assert
+    for result in results {
+        assert!(matches!(result, Err(ApiError::BadQuote)));
+    }
+}
+
+#[test]
+fn prices_and_quote_reject_bad_json() {
+    // Arrange
+    let json = "{}";
+
+    // Act
+    let prices = pendle::parse_prices(json);
+    let quote = pendle::parse_quote(json);
+
+    // Assert
+    assert!(matches!(prices, Err(ApiError::Json(_))));
+    assert!(matches!(quote, Err(ApiError::Json(_))));
+}
+
+// pendle tokens
+
+#[test]
+fn tokens_are_read_by_normalized_address() {
+    // Arrange
+    let json = r#"[{"address":"0xAB","symbol":"USDat","decimals":6}]"#;
+
+    // Act
+    let tokens = pendle::parse_tokens(json).unwrap();
+
+    // Assert
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens["0xab"].symbol, "USDat");
+    assert_eq!(tokens["0xab"].decimals, 6);
+}
+
+#[test]
+fn tokens_reject_bad_json() {
+    // Arrange
+    let json = "{}";
+
+    // Act
+    let result = pendle::parse_tokens(json);
+
+    // Assert
+    assert!(matches!(result, Err(ApiError::Json(_))));
+}
+
+// post_json
+
+#[tokio::test]
+async fn post_json_returns_the_body() {
+    // Arrange
+    let http = http_client().unwrap();
+    let url = serve_once("201 Created", "hello");
+
+    // Act
+    let body = post_json(&http, &url, "{}".to_string()).await.unwrap();
+
+    // Assert
+    assert_eq!(body, "hello");
+}
+
+#[tokio::test]
+async fn post_json_turns_status_429_into_an_http_error() {
+    // Arrange
+    let http = http_client().unwrap();
+    let url = serve_once("429 Too Many Requests", "{}");
+
+    // Act
+    let result = post_json(&http, &url, "{}".to_string()).await;
+
+    // Assert
+    let Err(ApiError::Http(error)) = result else {
+        panic!("expected an HTTP error");
+    };
+    assert_eq!(error.status().unwrap().as_u16(), 429);
 }
 
 // get_text

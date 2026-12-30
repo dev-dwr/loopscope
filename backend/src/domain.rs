@@ -1,7 +1,7 @@
 //our own market types, addresses are always normalized
 use chrono::{DateTime, Utc};
 
-use crate::calc::{borrow_apy, utilization};
+use crate::calc::{borrow_apy, profit, utilization};
 
 #[derive(Debug, Clone)]
 pub struct MorphoMarket {
@@ -18,7 +18,10 @@ pub struct PendleMarket {
     pub expiry: DateTime<Utc>,
     pub pt: String,
     pub pt_yield: Option<f64>,
-    pub pool_usd: Option<f64>,
+    /// The token I get for the PT at expiry. `None` if I can't redeem to the underlying asset.
+    pub payout_token: Option<String>,
+    /// How much PT pays out one payout token.
+    pub payout_rate: Option<f64>,
 }
 
 /// A Morpho market whose collateral is the PT of a Pendle market.
@@ -47,8 +50,6 @@ pub struct MarketState {
 /// What the loan side of a market looks like
 #[derive(Debug, Clone, Default)]
 pub struct LoanInfo {
-    pub total_supply: Option<f64>,
-    pub borrow_apy: Option<f64>,
     pub apy_after_loan: Option<f64>,
     pub available_usd: Option<f64>,
 }
@@ -66,8 +67,6 @@ impl LoanInfo {
         let in_tokens = |raw: u128| one_token.map(|one| raw as f64 / one);
         let available = state.total_supply.saturating_sub(state.total_borrow);
         LoanInfo {
-            total_supply: in_tokens(state.total_supply),
-            borrow_apy: Some(state.borrow_apy),
             apy_after_loan: one_token.zip(price).map(|(one, price)| {
                 let my_loan = (loan_usd / price * one) as u128;
                 let borrow = state.total_borrow.saturating_add(my_loan);
@@ -81,18 +80,29 @@ impl LoanInfo {
     }
 }
 
-/// A market ready to be shown.
+/// A market ready to be shown. All values are in USD, except the drop.
 #[derive(Debug, Clone)]
 pub struct Offer {
     pub market: MatchedMarket,
     pub loan: LoanInfo,
     pub drop_to_liquidation: Option<f64>,
+    pub entry_cost: Option<f64>,
+    /// What the payout is worth after I swap it into the loan token.
+    pub exit_value: Option<f64>,
+    pub debt_at_expiry: Option<f64>,
 }
 
 impl Offer {
     /// PT yield minus the borrow APY after my loan, as a fraction.
     pub fn spread(&self) -> Option<f64> {
         Some(self.market.pendle.pt_yield? - self.loan.apy_after_loan?)
+    }
+
+    /// `None` if any value in the row is missing, even one that the profit does not use.
+    pub fn profit(&self, amount_usd: f64) -> Option<f64> {
+        self.drop_to_liquidation?;
+        self.entry_cost?;
+        Some(profit(self.exit_value?, self.debt_at_expiry?, amount_usd))
     }
 }
 
@@ -104,4 +114,9 @@ pub fn normalize_address(raw: &str) -> String {
 /// Whole days until expiry, rounded down. Only for printing.
 pub fn days_left(expiry: DateTime<Utc>, now: DateTime<Utc>) -> i64 {
     (expiry - now).num_days()
+}
+
+/// Days until expiry with the part of the last day. For calculations.
+pub fn exact_days_left(expiry: DateTime<Utc>, now: DateTime<Utc>) -> f64 {
+    (expiry - now).num_seconds() as f64 / (24.0 * 60.0 * 60.0)
 }

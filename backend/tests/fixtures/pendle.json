@@ -12,6 +12,17 @@
         "liquidity": 14948.464891529753,
         "impliedApy": 0.0550001665723161
       },
+      "underlyingAsset": "1-0x4c9edd5852cd905f086c759e8383e09bff1e68b3",
+      "outputTokens": [
+        "1-0x4c9edd5852cd905f086c759e8383e09bff1e68b3"
+      ],
+      "marketInfo": {
+        "conversionRate": {
+          "rate": 1,
+          "fromUnit": "USDe",
+          "toUnit": "USDe"
+        }
+      },
       "chainId": 1
     }
   ]

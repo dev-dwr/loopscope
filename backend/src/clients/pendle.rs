@@ -1,12 +1,18 @@
 //pendle api
+use std::collections::{BTreeSet, HashMap};
+
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
+use serde_json::json;
 
-use super::{ApiError, get_text};
-use crate::domain::{PendleMarket, normalize_address};
+use super::{ApiError, get_text, post_json};
+use crate::domain::{PendleMarket, Token, normalize_address};
 
 /// The most markets Pendle allows per page.
 const LIMIT: usize = 100;
+
+/// Pendle needs a receiver to give a quote. This is a burn address, because we never swap.
+const QUOTE_RECEIVER: &str = "0x000000000000000000000000000000000000dEaD";
 
 #[derive(Deserialize)]
 struct RawPage {
@@ -15,19 +21,61 @@ struct RawPage {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RawMarket {
     name: String,
     address: String,
     expiry: DateTime<Utc>,
     pt: String,
+    underlying_asset: Option<String>,
+    #[serde(default)]
+    output_tokens: Vec<String>,
     details: Option<RawDetails>,
+    market_info: Option<RawMarketInfo>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawDetails {
     implied_apy: Option<f64>,
-    liquidity: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawMarketInfo {
+    conversion_rate: Option<RawConversionRate>,
+}
+
+#[derive(Deserialize)]
+struct RawConversionRate {
+    rate: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct RawToken {
+    address: String,
+    symbol: String,
+    decimals: u8,
+}
+
+#[derive(Deserialize)]
+struct RawPrices {
+    prices: HashMap<String, Option<f64>>,
+}
+
+#[derive(Deserialize)]
+struct RawQuote {
+    routes: Vec<RawRoute>,
+}
+
+#[derive(Deserialize)]
+struct RawRoute {
+    outputs: Vec<RawOutput>,
+}
+
+#[derive(Deserialize)]
+struct RawOutput {
+    amount: String,
 }
 
 #[derive(Debug)]
@@ -43,13 +91,26 @@ pub fn parse_page(json: &str) -> Result<PendlePage, ApiError> {
         .into_iter()
         .map(|market| {
             let details = market.details.unwrap_or_default();
+            // Some underlying assets only exist for accounting, and can't be redeemed or swapped.
+            let payout_token = market
+                .underlying_asset
+                .map(|token| normalize_address(&token))
+                .filter(|token| {
+                    let mut outputs = market.output_tokens.iter();
+                    outputs.any(|output| normalize_address(output) == *token)
+                });
+            let payout_rate = market
+                .market_info
+                .and_then(|info| info.conversion_rate)
+                .and_then(|conversion| conversion.rate);
             PendleMarket {
                 name: market.name,
                 address: normalize_address(&market.address),
                 expiry: market.expiry,
                 pt: normalize_address(&market.pt),
                 pt_yield: details.implied_apy,
-                pool_usd: details.liquidity,
+                payout_token,
+                payout_rate,
             }
         })
         .collect();
@@ -84,4 +145,85 @@ pub async fn load_markets(http: &reqwest::Client) -> Result<Vec<PendleMarket>, A
             return Ok(markets);
         }
     }
+}
+
+/// Tokens by address.
+pub fn parse_tokens(json: &str) -> Result<HashMap<String, Token>, ApiError> {
+    let raw: Vec<RawToken> = serde_json::from_str(json)?;
+    Ok(raw
+        .into_iter()
+        .map(|token| {
+            let address = normalize_address(&token.address);
+            let token = Token {
+                symbol: token.symbol,
+                decimals: token.decimals,
+            };
+            (address, token)
+        })
+        .collect())
+}
+
+/// Every Ethereum token that Pendle knows.
+pub async fn load_tokens(http: &reqwest::Client) -> Result<HashMap<String, Token>, ApiError> {
+    let url = "https://api-v2.pendle.finance/core/v1/1/assets/all";
+    parse_tokens(&get_text(http, url).await?)
+}
+
+/// USD prices by address. A price of 0 counts as missing, and is left out.
+pub fn parse_prices(json: &str) -> Result<HashMap<String, f64>, ApiError> {
+    let raw: RawPrices = serde_json::from_str(json)?;
+    Ok(raw
+        .prices
+        .into_iter()
+        .filter_map(|(id, price)| Some((normalize_address(&id), price.filter(|p| *p > 0.0)?)))
+        .collect())
+}
+
+/// The body that asks how much of `to` I get for `amount` of `from`.
+/// Uses one aggregator, because each one costs rate limit units.
+/// Slippage is required, but it does not change the quoted output.
+pub fn quote_request(from: &str, amount: u128, to: &str) -> String {
+    json!({
+        "receiver": QUOTE_RECEIVER,
+        "slippage": 0.01,
+        "enableAggregator": true,
+        "aggregators": ["kyberswap"],
+        "inputs": [{ "token": from, "amount": amount.to_string() }],
+        "outputs": [to],
+    })
+    .to_string()
+}
+
+/// The amount received, in the smallest unit. Pendle lists the best route first.
+pub fn parse_quote(json: &str) -> Result<u128, ApiError> {
+    let raw: RawQuote = serde_json::from_str(json)?;
+    raw.routes
+        .first()
+        .and_then(|route| route.outputs.first())
+        .and_then(|output| output.amount.parse().ok())
+        .ok_or(ApiError::BadQuote)
+}
+
+pub async fn load_prices(
+    http: &reqwest::Client,
+    addresses: &BTreeSet<String>,
+) -> Result<HashMap<String, f64>, ApiError> {
+    let ids: Vec<String> = addresses.iter().map(|a| format!("1-{a}")).collect();
+    let url = format!(
+        "https://api-v2.pendle.finance/core/v1/prices/assets?ids={}",
+        ids.join(",")
+    );
+    parse_prices(&get_text(http, &url).await?)
+}
+
+/// Only asks for a quote. Nothing is signed or sent to the chain.
+pub async fn load_quote(
+    http: &reqwest::Client,
+    from: &str,
+    amount: u128,
+    to: &str,
+) -> Result<u128, ApiError> {
+    let url = "https://api-v2.pendle.finance/core/v3/sdk/1/convert";
+    let body = quote_request(from, amount, to);
+    parse_quote(&post_json(http, url, body).await?)
 }
