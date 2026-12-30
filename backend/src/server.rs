@@ -1,6 +1,7 @@
-//! The web server: runs the scan on request and returns it as JSON.
+//! The web server: returns the scan as JSON. Recent results come from the cache.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -13,12 +14,19 @@ use serde_json::json;
 use tokio::net::TcpListener;
 use tracing::{error, info};
 
+use crate::cache::ScanCache;
 use crate::calc::{debt, profit_per_year};
 use crate::clients::ApiError;
 use crate::domain::{Offer, Token, check_inputs, days_left, exact_days_left, parse_number};
 use crate::scanner::{Scan, scan};
 
 const ADDRESS: &str = "127.0.0.1:3000";
+
+#[derive(Clone)]
+struct AppState {
+    http: reqwest::Client,
+    cache: ScanCache,
+}
 
 /// Runs until the program is stopped.
 pub async fn serve(http: reqwest::Client) -> std::io::Result<()> {
@@ -28,21 +36,27 @@ pub async fn serve(http: reqwest::Client) -> std::io::Result<()> {
 }
 
 pub fn router(http: reqwest::Client) -> Router {
+    let state = AppState {
+        http,
+        cache: ScanCache::new(),
+    };
     Router::new()
         .route("/api/health", get(|| async { "ok" }))
         .route("/api/loops", get(loops))
-        .with_state(http)
+        .with_state(state)
 }
 
 async fn loops(
-    State(http): State<reqwest::Client>,
+    State(state): State<AppState>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<LoopsResponse>, ServerError> {
     let amount = number(&query, "amount")?;
     let leverage = number(&query, "leverage")?;
     check_inputs(amount, leverage).map_err(ServerError::BadInput)?;
 
-    let result = scan(&http, amount, leverage)
+    let result = state
+        .cache
+        .get(amount, leverage, scan(&state.http, amount, leverage))
         .await
         .map_err(ServerError::Scan)?;
     Ok(Json(LoopsResponse::new(&result, amount, leverage)))
@@ -59,7 +73,7 @@ fn number(query: &HashMap<String, String>, name: &str) -> Result<f64, ServerErro
 #[derive(Debug)]
 pub enum ServerError {
     BadInput(String),
-    Scan(ApiError),
+    Scan(Arc<ApiError>),
 }
 
 impl IntoResponse for ServerError {

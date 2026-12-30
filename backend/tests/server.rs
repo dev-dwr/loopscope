@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
@@ -168,10 +169,10 @@ async fn bad_inputs_return_400_with_a_clear_message() {
 #[tokio::test]
 async fn failed_scan_returns_502() {
     // Arrange
-    let error = ServerError::Scan(ApiError::Incomplete {
+    let error = ServerError::Scan(Arc::new(ApiError::Incomplete {
         api: "Morpho",
         loaded: 0,
-    });
+    }));
 
     // Act
     let response = error.into_response();

@@ -1,4 +1,5 @@
 // lists the modules
+pub mod cache;
 pub mod calc;
 pub mod clients;
 pub mod domain;
