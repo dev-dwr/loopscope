@@ -3,7 +3,9 @@ use std::io::{IsTerminal, stderr};
 
 use backend::calc::debt;
 use backend::clients::http_client;
+use backend::domain::{check_inputs, parse_number};
 use backend::scanner::{MIN_DAYS, scan};
+use backend::server::serve;
 use backend::table::format_table;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::EnvFilter;
@@ -13,14 +15,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
     init_logging();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some((amount_usd, leverage)) = parse_args(&args) else {
-        stop("Usage: cargo run <amount_usd> <leverage>");
-    };
-    if amount_usd <= 0.0 {
-        stop(&format!("amount must be above 0, got {amount_usd}"));
+    if args.is_empty() {
+        serve(http_client()?).await?;
+        return Ok(());
     }
-    if leverage < 1.0 {
-        stop(&format!("leverage must be 1 or more, got {leverage}"));
+    let Some((amount_usd, leverage)) = parse_args(&args) else {
+        stop("Usage: cargo run [<amount_usd> <leverage>]");
+    };
+    if let Err(message) = check_inputs(amount_usd, leverage) {
+        stop(&message);
     }
     let loan_usd = debt(amount_usd, leverage);
 
@@ -69,8 +72,7 @@ fn parse_args(args: &[String]) -> Option<(f64, f64)> {
     let [amount_usd, leverage] = args else {
         return None;
     };
-    let number = |text: &String| text.parse().ok().filter(|n: &f64| n.is_finite());
-    Some((number(amount_usd)?, number(leverage)?))
+    Some((parse_number(amount_usd)?, parse_number(leverage)?))
 }
 
 fn stop(message: &str) -> ! {

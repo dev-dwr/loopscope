@@ -206,3 +206,19 @@ pub fn days_left(expiry: DateTime<Utc>, now: DateTime<Utc>) -> i64 {
 pub fn exact_days_left(expiry: DateTime<Utc>, now: DateTime<Utc>) -> f64 {
     (expiry - now).num_seconds() as f64 / SECONDS_PER_DAY
 }
+
+/// `None` if the text is not a finite number.
+pub fn parse_number(text: &str) -> Option<f64> {
+    text.parse().ok().filter(|n: &f64| n.is_finite())
+}
+
+/// The rules for the amount and the leverage. The error says what is wrong.
+pub fn check_inputs(amount_usd: f64, leverage: f64) -> Result<(), String> {
+    if amount_usd <= 0.0 {
+        return Err(format!("amount must be above 0, got {amount_usd}"));
+    }
+    if leverage < 1.0 {
+        return Err(format!("leverage must be 1 or more, got {leverage}"));
+    }
+    Ok(())
+}
