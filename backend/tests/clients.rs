@@ -192,6 +192,7 @@ fn state_is_read_with_its_borrow_apy() {
     assert_eq!(state.total_supply, 22_161_174_307_643);
     assert_eq!(state.total_borrow, 20_275_839_273_844);
     assert!((state.borrow_apy - 0.077547).abs() < 1e-4);
+    assert_eq!(state.rate_at_target, 1.635960782e-9);
 }
 
 #[test]

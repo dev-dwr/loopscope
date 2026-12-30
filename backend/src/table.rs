@@ -5,13 +5,15 @@ use chrono::{DateTime, Utc};
 
 use crate::domain::{MatchedMarket, Offer, Token, days_left};
 
-const HEADER: [&str; 11] = [
+const HEADER: [&str; 13] = [
     "PT",
     "Loan token",
     "Days left",
     "Max LTV",
+    "Drop to liq.",
     "PT yield",
     "Borrow APY",
+    "APY after loan",
     "Spread",
     "Available",
     "Pool size",
@@ -66,8 +68,10 @@ fn format_row(
         symbol(&morpho.loan_token, &morpho.loan_token),
         days_left(pendle.expiry, now).to_string(),
         format!("{:.1}%", morpho.max_ltv * 100.0),
+        or_dash(offer.drop_to_liquidation.map(format_percent)),
         or_dash(pendle.pt_yield.map(format_percent)),
         or_dash(offer.loan.borrow_apy.map(format_percent)),
+        or_dash(offer.loan.apy_after_loan.map(format_percent)),
         or_dash(offer.spread().map(format_percent)),
         or_dash(offer.loan.available_usd.map(usd)),
         or_dash(

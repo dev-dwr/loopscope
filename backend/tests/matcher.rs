@@ -151,56 +151,156 @@ fn each_loan_and_collateral_token_is_listed_once() {
 
 // select_offers
 
-fn offer(market_id: &str, borrow_apy: Option<f64>, available_usd: Option<f64>) -> Offer {
+const LOAN_USD: f64 = 4_000.0;
+
+fn offer(market_id: &str) -> Offer {
     Offer {
         market: matched(market_id, TimeDelta::days(30)),
-        loan: LoanInfo {
-            total_supply: None,
-            borrow_apy,
-            available_usd,
-        },
+        loan: LoanInfo::default(),
+        drop_to_liquidation: None,
     }
 }
 
-#[test]
-fn small_offers_are_hidden_and_the_rest_is_sorted_by_spread() {
-    // Arrange
-    let offers = vec![
-        offer("unknown", None, None),
-        offer("negative", Some(0.09), Some(10_000.0)),
-        offer("small", Some(0.01), Some(9_999.99)),
-        offer("best", Some(0.02), Some(50_000.0)),
-    ];
-
-    // Act
-    let result = select_offers(offers, 10_000.0);
-
-    // Assert
-    let ids: Vec<&str> = result
+fn offer_ids(offers: &[Offer]) -> Vec<&str> {
+    offers
         .iter()
         .map(|o| o.market.morpho.market_id.as_str())
-        .collect();
-    assert_eq!(ids, ["best", "negative", "unknown"]);
+        .collect()
+}
+
+#[test]
+fn offers_are_sorted_by_the_spread_after_my_loan() {
+    // Arrange
+    let mut low = offer("low");
+    low.loan.borrow_apy = Some(0.01);
+    low.loan.apy_after_loan = Some(0.09);
+    let mut high = offer("high");
+    high.loan.borrow_apy = Some(0.02);
+    high.loan.apy_after_loan = Some(0.03);
+    let offers = vec![offer("unknown"), low, high];
+
+    // Act
+    let result = select_offers(offers, LOAN_USD);
+
+    // Assert
+    assert_eq!(offer_ids(&result.offers), ["high", "low", "unknown"]);
+}
+
+#[test]
+fn offers_with_too_much_leverage_are_hidden() {
+    // Arrange
+    let offers = [
+        ("negative", Some(-0.01)),
+        ("zero", Some(0.0)),
+        ("positive", Some(0.01)),
+        ("unknown", None),
+    ]
+    .map(|(id, drop_to_liquidation)| Offer {
+        drop_to_liquidation,
+        ..offer(id)
+    });
+
+    // Act
+    let result = select_offers(offers.to_vec(), LOAN_USD);
+
+    // Assert
+    assert_eq!(offer_ids(&result.offers), ["positive", "unknown"]);
+    assert_eq!(result.leverage_too_high, 2);
+    assert_eq!(result.loan_too_big, 0);
+}
+
+#[test]
+fn offers_with_less_available_than_my_loan_are_hidden() {
+    // Arrange
+    let offers = [
+        ("too small", Some(3_999.99)),
+        ("exact", Some(4_000.0)),
+        ("unknown", None),
+    ]
+    .map(|(id, available_usd)| {
+        let mut offer = offer(id);
+        offer.loan.available_usd = available_usd;
+        offer
+    });
+
+    // Act
+    let result = select_offers(offers.to_vec(), LOAN_USD);
+
+    // Assert
+    assert_eq!(offer_ids(&result.offers), ["exact", "unknown"]);
+    assert_eq!(result.leverage_too_high, 0);
+    assert_eq!(result.loan_too_big, 1);
+}
+
+#[test]
+fn an_offer_with_both_problems_is_counted_once() {
+    // Arrange
+    let mut both = offer("both");
+    both.drop_to_liquidation = Some(-0.01);
+    both.loan.available_usd = Some(0.0);
+
+    // Act
+    let result = select_offers(vec![both], LOAN_USD);
+
+    // Assert
+    assert_eq!(result.leverage_too_high, 1);
+    assert_eq!(result.loan_too_big, 0);
 }
 
 // LoanInfo
 
+/// Half of 10,000 tokens is borrowed, and the target rate is 4% per year.
+fn state(decimals: u32) -> MarketState {
+    let one_token = 10u128.pow(decimals);
+    MarketState {
+        total_supply: 10_000 * one_token,
+        total_borrow: 5_000 * one_token,
+        borrow_apy: 0.03,
+        rate_at_target: 0.04 / (365.0 * 24.0 * 60.0 * 60.0),
+    }
+}
+
 #[test]
 fn available_is_supply_minus_borrow_in_usd() {
     // Arrange
-    let state = MarketState {
-        total_supply: 5_000_000,
-        total_borrow: 3_000_000,
-        borrow_apy: 0.05,
-    };
+    let state = state(6);
 
     // Act
-    let known = LoanInfo::new(&state, Some(6), Some(0.5));
-    let unknown = LoanInfo::new(&state, None, Some(0.5));
+    let result = LoanInfo::new(&state, Some(6), Some(0.5), LOAN_USD);
 
     // Assert
-    assert_eq!(known.total_supply, Some(5.0));
-    assert_eq!(known.available_usd, Some(1.0));
-    assert_eq!(unknown.total_supply, None);
-    assert_eq!(unknown.available_usd, None);
+    assert_eq!(result.total_supply, Some(10_000.0));
+    assert_eq!(result.available_usd, Some(2_500.0));
+}
+
+/// $8,000 at $2 is 4,000 tokens, which brings the market to 90% utilization.
+#[test]
+fn my_loan_raises_the_borrow_apy() {
+    // Arrange
+    let decimals = [6, 18];
+
+    // Act
+    let results = decimals.map(|d| LoanInfo::new(&state(d), Some(d as u8), Some(2.0), 8_000.0));
+
+    // Assert
+    for result in results {
+        let apy = result.apy_after_loan.unwrap();
+        assert!((apy - 0.040811).abs() < 1e-6, "got {apy}");
+    }
+}
+
+#[test]
+fn usd_values_are_unknown_without_decimals_or_a_price() {
+    // Arrange
+    let cases = [(None, Some(1.0)), (Some(6), None), (Some(6), Some(0.0))];
+
+    // Act
+    let results = cases.map(|(decimals, price)| LoanInfo::new(&state(6), decimals, price, 1.0));
+
+    // Assert
+    for result in results {
+        assert_eq!(result.available_usd, None);
+        assert_eq!(result.apy_after_loan, None);
+        assert_eq!(result.borrow_apy, Some(0.03));
+    }
 }

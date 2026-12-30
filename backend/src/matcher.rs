@@ -44,11 +44,28 @@ pub fn token_addresses(matches: &[MatchedMarket]) -> BTreeSet<String> {
         .collect()
 }
 
-/// Hides offers with less than `min_usd` available to borrow, highest spread first.
-/// Offers with unknown values are kept, and those without a spread go last.
-pub fn select_offers(mut offers: Vec<Offer>, min_usd: f64) -> Vec<Offer> {
-    offers.retain(|o| o.loan.available_usd.is_none_or(|usd| usd >= min_usd));
+/// The offers to show, and how many were hidden for each reason.
+#[derive(Debug)]
+pub struct Selection {
+    pub offers: Vec<Offer>,
+    pub leverage_too_high: usize,
+    pub loan_too_big: usize,
+}
+
+/// Hides offers where I would be liquidated at once or can't borrow `loan_usd`.
+/// An offer with both problems counts as leverage too high.
+/// Highest spread first. Offers with unknown values are kept, those without a spread go last.
+pub fn select_offers(mut offers: Vec<Offer>, loan_usd: f64) -> Selection {
+    let loaded = offers.len();
+    offers.retain(|o| o.drop_to_liquidation.is_none_or(|drop| drop > 0.0));
+    let safe = offers.len();
+    offers.retain(|o| o.loan.available_usd.is_none_or(|usd| usd >= loan_usd));
+
     let spread = |o: &Offer| o.spread().unwrap_or(f64::NEG_INFINITY);
     offers.sort_by(|a, b| spread(b).total_cmp(&spread(a)));
-    offers
+    Selection {
+        leverage_too_high: loaded - safe,
+        loan_too_big: safe - offers.len(),
+        offers,
+    }
 }

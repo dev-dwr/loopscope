@@ -1,17 +1,25 @@
 use std::collections::{BTreeSet, HashMap};
 use std::error::Error;
 
+use backend::calc::{debt, drop_to_liquidation, ltv};
 use backend::clients::{http_client, morpho, pendle};
-use backend::config::MIN_DAYS;
 use backend::domain::{LoanInfo, Offer};
 use backend::matcher::{match_markets, select_markets, select_offers, token_addresses};
 use backend::table::format_table;
 use chrono::Utc;
 
-const MIN_AVAILABLE_USD: f64 = 10_000.0;
+/// Markets need more than this many days left to be shown.
+const MIN_DAYS: u32 = 1;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some((amount_usd, leverage)) = parse_args(&args) else {
+        stop("Usage: cargo run <amount_usd> <leverage>");
+    };
+    let loan_usd = debt(amount_usd, leverage).unwrap_or_else(|error| stop(&error.to_string()));
+    let my_ltv = ltv(leverage)?;
+
     let http = http_client()?;
     let morpho_markets = morpho::load_markets(&http).await?;
     let pendle_markets = pendle::load_markets(&http).await?;
@@ -50,23 +58,45 @@ async fn main() -> Result<(), Box<dyn Error>> {
             Ok(state) => {
                 let token = &market.morpho.loan_token;
                 let decimals = tokens.get(token).map(|t| t.decimals);
-                LoanInfo::new(&state, decimals, prices.get(token).copied())
+                LoanInfo::new(&state, decimals, prices.get(token).copied(), loan_usd)
             }
             Err(error) => {
                 eprintln!("Warning: could not load state of {id}: {error}");
                 LoanInfo::default()
             }
         };
-        offers.push(Offer { market, loan });
+        let drop_to_liquidation = drop_to_liquidation(my_ltv, market.morpho.max_ltv).ok();
+        offers.push(Offer {
+            market,
+            loan,
+            drop_to_liquidation,
+        });
     }
 
-    let loaded = offers.len();
-    let offers = select_offers(offers, MIN_AVAILABLE_USD);
+    let selection = select_offers(offers, loan_usd);
+    println!("Amount: ${amount_usd}, leverage: {leverage}x, loan: ${loan_usd}");
     println!(
-        "{} markets with more than {MIN_DAYS} days left ({} hidden: less than ${MIN_AVAILABLE_USD} available to borrow)\n",
-        offers.len(),
-        loaded - offers.len()
+        "{} markets with more than {MIN_DAYS} days left",
+        selection.offers.len()
     );
-    print!("{}", format_table(&offers, &tokens, now));
+    println!(
+        "Hidden: {} leverage too high, {} loan bigger than available\n",
+        selection.leverage_too_high, selection.loan_too_big
+    );
+    print!("{}", format_table(&selection.offers, &tokens, now));
     Ok(())
+}
+
+/// The amount and the leverage, or `None` unless there are exactly two numbers.
+fn parse_args(args: &[String]) -> Option<(f64, f64)> {
+    let [amount_usd, leverage] = args else {
+        return None;
+    };
+    let number = |text: &String| text.parse().ok().filter(|n: &f64| n.is_finite());
+    Some((number(amount_usd)?, number(leverage)?))
+}
+
+fn stop(message: &str) -> ! {
+    eprintln!("{message}");
+    std::process::exit(1);
 }

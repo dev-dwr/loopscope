@@ -104,6 +104,7 @@ pub fn parse_state(json: &str) -> Result<MarketState, ApiError> {
         total_supply,
         total_borrow,
         borrow_apy: borrow_apy(utilization(total_borrow, total_supply), rate_at_target),
+        rate_at_target,
     })
 }
 

@@ -47,11 +47,13 @@ fn row_shows_every_value() {
     let loan = LoanInfo {
         total_supply: Some(4_003_654.0),
         borrow_apy: Some(0.0868),
+        apy_after_loan: Some(0.08696),
         available_usd: Some(320_524.0),
     };
     let offer = Offer {
         market: market(),
         loan,
+        drop_to_liquidation: Some(0.125683),
     };
 
     // Act
@@ -65,9 +67,11 @@ fn row_shows_every_value() {
             "USDC",
             "5",
             "91.5%",
+            "12.57%",
             "8.71%",
             "8.68%",
-            "0.03%",
+            "8.70%",
+            "0.01%",
             "$320.5K",
             "$15.62M",
             "4.00M",
@@ -85,6 +89,7 @@ fn missing_values_show_the_pendle_name_the_loan_address_and_dashes() {
     let offer = Offer {
         market,
         loan: LoanInfo::default(),
+        drop_to_liquidation: None,
     };
 
     // Act
@@ -98,6 +103,8 @@ fn missing_values_show_the_pendle_name_the_loan_address_and_dashes() {
             "0xa0b8",
             "5",
             "91.5%",
+            "-",
+            "-",
             "-",
             "-",
             "-",
@@ -127,12 +134,13 @@ fn total_supply_has_a_readable_unit() {
                 total_supply: Some(total_supply),
                 ..Default::default()
             },
+            drop_to_liquidation: None,
         };
 
         // Act
         let table = format_table(&[offer], &HashMap::new(), now());
 
         // Assert
-        assert_eq!(first_row(&table)[9], expected);
+        assert_eq!(first_row(&table)[11], expected);
     }
 }
