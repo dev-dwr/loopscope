@@ -95,7 +95,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     );
     print!(
         "{}",
-        format_table(&selection.offers, &tokens, now, amount_usd)
+        format_table(&selection.offers, &tokens, now, amount_usd, loan_usd)
     );
     println!("\nBefore gas. Uses today's rates and prices.");
     Ok(())

@@ -5,6 +5,7 @@ use backend::table::format_table;
 use chrono::{DateTime, TimeDelta, Utc};
 
 const AMOUNT_USD: f64 = 1_000.0;
+const LOAN_USD: f64 = 4_000.0;
 
 fn now() -> DateTime<Utc> {
     "2027-01-01T00:00:00Z".parse().unwrap()
@@ -62,12 +63,12 @@ fn row_shows_every_value() {
         drop_to_liquidation: Some(0.125683),
         entry_cost: Some(6.4024),
         exit_value: Some(5_079.77),
-        debt_at_expiry: Some(4_045.5),
+        debt_at_expiry: Some(4_004.61),
         ..offer()
     };
 
     // Act
-    let table = format_table(&[offer], &tokens, now(), AMOUNT_USD);
+    let table = format_table(&[offer], &tokens, now(), AMOUNT_USD, LOAN_USD);
 
     // Assert
     assert_eq!(
@@ -80,9 +81,11 @@ fn row_shows_every_value() {
             "8.70%",
             "$6.40",
             "$5079.77",
-            "$4045.50",
-            "$34.27",
-            "248.10%"
+            "$4004.61",
+            "$75.16",
+            "544.13%",
+            "317.69%",
+            "$70.90"
         ]
     );
 }
@@ -93,12 +96,14 @@ fn missing_values_show_the_pendle_name_the_loan_address_and_dashes() {
     let offer = offer();
 
     // Act
-    let table = format_table(&[offer], &HashMap::new(), now(), AMOUNT_USD);
+    let table = format_table(&[offer], &HashMap::new(), now(), AMOUNT_USD, LOAN_USD);
 
     // Assert
     assert_eq!(
         first_row(&table),
-        ["siUSD", "0xa0b8", "5", "-", "-", "-", "-", "-", "-", "-"]
+        [
+            "siUSD", "0xa0b8", "5", "-", "-", "-", "-", "-", "-", "-", "-", "-"
+        ]
     );
 }
 
@@ -111,7 +116,7 @@ fn negative_usd_has_the_minus_before_the_dollar() {
     };
 
     // Act
-    let table = format_table(&[offer], &HashMap::new(), now(), AMOUNT_USD);
+    let table = format_table(&[offer], &HashMap::new(), now(), AMOUNT_USD, LOAN_USD);
 
     // Assert
     assert_eq!(first_row(&table)[5], "-$5.00");

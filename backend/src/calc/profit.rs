@@ -1,5 +1,5 @@
 //what is left after I pay back the loan at expiry
-const DAYS_PER_YEAR: f64 = 365.0;
+pub(super) const DAYS_PER_YEAR: f64 = 365.0;
 
 /// The loan plus the interest until expiry. `apy` is compounded, as a fraction.
 pub fn debt_at_expiry(loan: f64, apy: f64, days: f64) -> f64 {

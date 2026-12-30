@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use crate::calc::profit_per_year;
 use crate::domain::{MatchedMarket, Offer, Token, days_left, exact_days_left};
 
-const HEADER: [&str; 10] = [
+const HEADER: [&str; 12] = [
     "PT",
     "Loan token",
     "Days left",
@@ -17,6 +17,8 @@ const HEADER: [&str; 10] = [
     "Debt at expiry",
     "Profit",
     "Per year",
+    "Break-even APY",
+    "Profit at 2x rate",
 ];
 
 /// A PT that is not in `tokens` is shown by its Pendle name, a loan token by address,
@@ -26,12 +28,13 @@ pub fn format_table(
     tokens: &HashMap<String, Token>,
     now: DateTime<Utc>,
     amount_usd: f64,
+    loan_usd: f64,
 ) -> String {
     let mut rows = vec![HEADER.map(String::from)];
     rows.extend(
         offers
             .iter()
-            .map(|o| format_row(o, tokens, now, amount_usd)),
+            .map(|o| format_row(o, tokens, now, amount_usd, loan_usd)),
     );
 
     let mut widths = [0; HEADER.len()];
@@ -60,11 +63,14 @@ fn format_row(
     tokens: &HashMap<String, Token>,
     now: DateTime<Utc>,
     amount_usd: f64,
+    loan_usd: f64,
 ) -> [String; HEADER.len()] {
     let MatchedMarket { morpho, pendle } = &offer.market;
     let profit = offer.profit(amount_usd);
-    let per_year =
-        profit.map(|p| profit_per_year(p, amount_usd, exact_days_left(pendle.expiry, now)));
+    let days = exact_days_left(pendle.expiry, now);
+    let per_year = profit.map(|p| profit_per_year(p, amount_usd, days));
+    let break_even_apy = offer.break_even_apy(amount_usd, loan_usd, days);
+    let profit_at_double_rate = offer.profit_at_double_rate(amount_usd, loan_usd, days);
     let symbol = |address: &String, fallback: &String| match tokens.get(address) {
         Some(token) => token.symbol.clone(),
         None => fallback.clone(),
@@ -80,6 +86,8 @@ fn format_row(
         or_dash(offer.debt_at_expiry.map(format_usd)),
         or_dash(profit.map(format_usd)),
         or_dash(per_year.map(format_percent)),
+        or_dash(break_even_apy.map(format_percent)),
+        or_dash(profit_at_double_rate.map(format_usd)),
     ]
 }
 

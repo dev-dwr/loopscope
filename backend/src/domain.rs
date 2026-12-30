@@ -1,7 +1,7 @@
 //our own market types, addresses are always normalized
 use chrono::{DateTime, Utc};
 
-use crate::calc::{borrow_apy, profit, utilization};
+use crate::calc::{borrow_apy, break_even_apy, profit, profit_at_double_rate, utilization};
 
 #[derive(Debug, Clone)]
 pub struct MorphoMarket {
@@ -103,6 +103,25 @@ impl Offer {
         self.drop_to_liquidation?;
         self.entry_cost?;
         Some(profit(self.exit_value?, self.debt_at_expiry?, amount_usd))
+    }
+
+    /// `None` if the profit is unknown, or if no borrow APY gives a profit of zero.
+    pub fn break_even_apy(&self, amount_usd: f64, loan_usd: f64, days: f64) -> Option<f64> {
+        self.profit(amount_usd)?;
+        break_even_apy(self.exit_value?, amount_usd, loan_usd, days)
+    }
+
+    /// `None` if the profit is unknown.
+    pub fn profit_at_double_rate(&self, amount_usd: f64, loan_usd: f64, days: f64) -> Option<f64> {
+        self.profit(amount_usd)?;
+        let apy = self.loan.apy_after_loan?;
+        Some(profit_at_double_rate(
+            self.exit_value?,
+            amount_usd,
+            loan_usd,
+            apy,
+            days,
+        ))
     }
 }
 
