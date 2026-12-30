@@ -3,19 +3,25 @@
 use std::collections::{BTreeSet, HashMap};
 
 use chrono::{DateTime, Utc};
+use futures::{StreamExt, stream};
 use tracing::{info, warn};
 
 use crate::calc::{
     debt, debt_at_expiry, drop_to_liquidation, entry_cost, ltv, oracle_price, raw_amount, real_ltv,
 };
 use crate::clients::{ApiError, morpho, pendle};
-use crate::domain::{AverageRate, LoanInfo, MatchedMarket, Offer, Token, exact_days_left};
+use crate::domain::{
+    AverageRate, DebtPoint, LoanInfo, MatchedMarket, Offer, Token, exact_days_left,
+};
 use crate::matcher::{
     hide_liquidated, match_markets, select_markets, select_offers, sort_by_profit, token_addresses,
 };
 
 /// Markets need more than this many days left to be shown.
 pub const MIN_DAYS: u32 = 1;
+
+/// How many requests of one kind run at the same time.
+const PARALLEL: usize = 5;
 
 /// The offers to show, highest profit first, and what is needed to print them.
 #[derive(Debug)]
@@ -77,13 +83,18 @@ pub async fn scan(
     })
 }
 
-/// Loads the markets of both APIs and joins them.
+/// Runs the requests, at most `PARALLEL` at a time. The results keep the order of the requests.
+async fn load_all<F: Future>(requests: Vec<F>) -> Vec<F::Output> {
+    stream::iter(requests).buffered(PARALLEL).collect().await
+}
+
+/// Loads the markets of both APIs at the same time and joins them.
 async fn load_matches(http: &reqwest::Client) -> Result<Vec<MatchedMarket>, ApiError> {
     info!("Loading markets");
-    let morpho_markets = morpho::load_markets(http).await?;
-    let pendle_markets = pendle::load_markets(http).await?;
+    let (morpho_markets, pendle_markets) =
+        tokio::join!(morpho::load_markets(http), pendle::load_markets(http));
 
-    Ok(match_markets(morpho_markets, pendle_markets))
+    Ok(match_markets(morpho_markets?, pendle_markets?))
 }
 
 /// Loads tokens from Morpho, and the ones it can't give me from Pendle's token list.
@@ -91,10 +102,18 @@ async fn load_tokens(
     http: &reqwest::Client,
     addresses: BTreeSet<String>,
 ) -> HashMap<String, Token> {
+    let results = load_all(
+        addresses
+            .iter()
+            .map(|address| morpho::load_token(http, address))
+            .collect(),
+    )
+    .await;
+
     let mut tokens = HashMap::new();
     let mut missing = Vec::new();
-    for address in addresses {
-        match morpho::load_token(http, &address).await {
+    for (address, result) in addresses.into_iter().zip(results) {
+        match result {
             Ok(token) => {
                 tokens.insert(address, token);
             }
@@ -125,10 +144,18 @@ async fn load_loan_prices(
     http: &reqwest::Client,
     markets: &[MatchedMarket],
 ) -> HashMap<String, f64> {
-    let mut prices = HashMap::new();
     let loan_tokens: BTreeSet<&String> = markets.iter().map(|m| &m.morpho.loan_token).collect();
-    for address in loan_tokens {
-        match morpho::load_price(http, address).await {
+    let results = load_all(
+        loan_tokens
+            .iter()
+            .map(|address| morpho::load_price(http, address))
+            .collect(),
+    )
+    .await;
+
+    let mut prices = HashMap::new();
+    for (address, result) in loan_tokens.into_iter().zip(results) {
+        match result {
             Ok(Some(price)) => {
                 prices.insert(address.clone(), price);
             }
@@ -150,10 +177,18 @@ async fn load_offers(
     loan_usd: f64,
     my_ltv: f64,
 ) -> Vec<Offer> {
+    let results = load_all(
+        markets
+            .iter()
+            .map(|market| morpho::load_state(http, &market.morpho.market_id))
+            .collect(),
+    )
+    .await;
+
     let mut offers = Vec::new();
-    for market in markets {
+    for (market, result) in markets.into_iter().zip(results) {
         let id = &market.morpho.market_id;
-        let loan = match morpho::load_state(http, id).await {
+        let loan = match result {
             Ok(state) => {
                 let token = &market.morpho.loan_token;
                 let decimals = tokens.get(token).map(|t| t.decimals);
@@ -217,8 +252,9 @@ async fn add_swaps(
         warn!("Pendle has no price for token {address}");
     }
 
+    let oracle_prices = load_oracle_prices(http, &offers).await;
     let total = offers.len();
-    for (index, offer) in offers.iter_mut().enumerate() {
+    for (index, (offer, raw_price)) in offers.iter_mut().zip(oracle_prices).enumerate() {
         let loan_token = &offer.market.morpho.loan_token;
         let pt = &offer.market.pendle.pt;
         let Some(&loan_price) = prices.get(loan_token) else {
@@ -234,8 +270,7 @@ async fn add_swaps(
         let Some(pt_received) = quote_swap(http, tokens, loan_token, amount, pt).await else {
             continue;
         };
-        offer.drop_to_liquidation = load_oracle_price(http, tokens, offer)
-            .await
+        offer.drop_to_liquidation = pt_oracle_price(tokens, offer, raw_price)
             .map(|price| real_ltv(loan_usd / loan_price, pt_received, price))
             .map(|ltv| drop_to_liquidation(ltv, offer.market.morpho.max_ltv));
         let pt_price = prices.get(pt).copied();
@@ -253,14 +288,22 @@ async fn add_average_rates(
     tokens: &HashMap<String, Token>,
 ) {
     info!("Loading average rates");
-    for offer in offers {
+    let results = load_all(
+        offers
+            .iter()
+            .map(|offer| load_debt_history(http, tokens, offer))
+            .collect(),
+    )
+    .await;
+
+    for (offer, result) in offers.iter_mut().zip(results) {
         let market = &offer.market.morpho;
         let id = &market.market_id;
-        let Some(loan_token) = tokens.get(&market.loan_token) else {
+        let (Some(loan_token), Some(result)) = (tokens.get(&market.loan_token), result) else {
             warn!("No average rate for {id}: unknown loan token");
             continue;
         };
-        match morpho::load_debt_history(http, id).await {
+        match result {
             Ok(history) => {
                 offer.average_rate = AverageRate::new(&history, loan_token.decimals);
                 if offer.average_rate.is_none() {
@@ -272,21 +315,46 @@ async fn add_average_rates(
     }
 }
 
+/// The debt history of the offer's market, or `None` if the loan token is unknown.
+async fn load_debt_history(
+    http: &reqwest::Client,
+    tokens: &HashMap<String, Token>,
+    offer: &Offer,
+) -> Option<Result<Vec<DebtPoint>, ApiError>> {
+    let market = &offer.market.morpho;
+    tokens.get(&market.loan_token)?;
+    Some(morpho::load_debt_history(http, &market.market_id).await)
+}
+
 /// The token's symbol, or its address if the token is unknown.
 fn symbol<'a>(tokens: &'a HashMap<String, Token>, address: &'a str) -> &'a str {
     tokens.get(address).map_or(address, |t| &t.symbol)
 }
 
-/// What Morpho's oracle says one PT is worth, in the loan token.
-async fn load_oracle_price(
+/// Loads the raw oracle price of every offer, in the same order.
+async fn load_oracle_prices(
     http: &reqwest::Client,
+    offers: &[&mut Offer],
+) -> Vec<Result<Option<f64>, ApiError>> {
+    load_all(
+        offers
+            .iter()
+            .map(|offer| morpho::load_oracle_price(http, &offer.market.morpho.oracle))
+            .collect(),
+    )
+    .await
+}
+
+/// What Morpho's oracle says one PT is worth, in the loan token.
+fn pt_oracle_price(
     tokens: &HashMap<String, Token>,
     offer: &Offer,
+    raw_price: Result<Option<f64>, ApiError>,
 ) -> Option<f64> {
     let market = &offer.market.morpho;
     let loan_token = tokens.get(&market.loan_token)?;
     let pt = tokens.get(&market.collateral_token)?;
-    match morpho::load_oracle_price(http, &market.oracle).await {
+    match raw_price {
         Ok(Some(raw)) => Some(oracle_price(raw, loan_token.decimals, pt.decimals)),
         Ok(None) => {
             warn!("Morpho has no oracle price for {}", pt.symbol);
