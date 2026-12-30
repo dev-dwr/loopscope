@@ -255,6 +255,33 @@ fn complete_loop_has_every_value_as_a_plain_number() {
 }
 
 #[test]
+fn missing_average_rate_is_null_only_in_its_three_values() {
+    // Arrange
+    let offer = Offer {
+        average_rate: None,
+        ..complete_offer()
+    };
+    let scan = scan(offer, tokens());
+
+    // Act
+    let json = to_json(&scan);
+
+    // Assert
+    let row = json["loops"][0].as_object().unwrap();
+    let mut missing: Vec<&str> = row
+        .iter()
+        .filter(|(_, value)| value.is_null())
+        .map(|(key, _)| key.as_str())
+        .collect();
+    missing.sort_unstable();
+    assert_eq!(
+        missing,
+        ["average_apy", "average_apy_days", "profit_at_average_apy"]
+    );
+    assert_eq!(row["profit"], 75.0);
+}
+
+#[test]
 fn missing_values_are_null_and_names_fall_back() {
     // Arrange
     let scan = scan(offer(), HashMap::new());

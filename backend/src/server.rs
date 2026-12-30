@@ -108,7 +108,7 @@ struct HiddenJson {
     liquidated: usize,
 }
 
-/// The values of one table row. Unknown numbers are `null`.
+/// The values of one loop. Unknown numbers are `null`.
 #[derive(Debug, Serialize)]
 struct LoopJson {
     market_id: String,

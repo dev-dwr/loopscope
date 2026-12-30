@@ -197,7 +197,7 @@ pub fn normalize_address(raw: &str) -> String {
     raw.strip_prefix("1-").unwrap_or(raw).to_lowercase()
 }
 
-/// Whole days until expiry, rounded down. Only for printing.
+/// Whole days until expiry, rounded down. Only for showing.
 pub fn days_left(expiry: DateTime<Utc>, now: DateTime<Utc>) -> i64 {
     (expiry - now).num_days()
 }
@@ -208,12 +208,12 @@ pub fn exact_days_left(expiry: DateTime<Utc>, now: DateTime<Utc>) -> f64 {
 }
 
 /// `None` if the text is not a finite number.
-pub fn parse_number(text: &str) -> Option<f64> {
+pub(crate) fn parse_number(text: &str) -> Option<f64> {
     text.parse().ok().filter(|n: &f64| n.is_finite())
 }
 
 /// The rules for the amount and the leverage. The error says what is wrong.
-pub fn check_inputs(amount_usd: f64, leverage: f64) -> Result<(), String> {
+pub(crate) fn check_inputs(amount_usd: f64, leverage: f64) -> Result<(), String> {
     if amount_usd <= 0.0 {
         return Err(format!("amount must be above 0, got {amount_usd}"));
     }

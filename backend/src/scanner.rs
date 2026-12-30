@@ -18,12 +18,12 @@ use crate::matcher::{
 };
 
 /// Markets need more than this many days left to be shown.
-pub const MIN_DAYS: u32 = 1;
+const MIN_DAYS: u32 = 1;
 
 /// How many requests of one kind run at the same time.
 const PARALLEL: usize = 5;
 
-/// The offers to show, highest profit first, and what is needed to print them.
+/// The offers to show, highest profit first, and what is needed to show them.
 #[derive(Debug)]
 pub struct Scan {
     pub offers: Vec<Offer>,
@@ -44,7 +44,7 @@ pub struct Hidden {
 }
 
 /// Fails only if a market list can't be loaded. Other missing values stay unknown.
-pub async fn scan(
+pub(crate) async fn scan(
     http: &reqwest::Client,
     amount_usd: f64,
     leverage: f64,
