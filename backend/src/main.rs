@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::error::Error;
+use std::io::{IsTerminal, stderr};
 
 use backend::calc::{
     debt, debt_at_expiry, drop_to_liquidation, entry_cost, ltv, oracle_price, raw_amount, real_ltv,
@@ -11,12 +12,16 @@ use backend::matcher::{
 };
 use backend::table::format_table;
 use chrono::Utc;
+use tracing::{info, level_filters::LevelFilter, warn};
+use tracing_subscriber::EnvFilter;
 
 /// Markets need more than this many days left to be shown.
 const MIN_DAYS: u32 = 1;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    init_logging();
+
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some((amount_usd, leverage)) = parse_args(&args) else {
         stop("Usage: cargo run <amount_usd> <leverage>");
@@ -31,6 +36,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let my_ltv = ltv(leverage);
 
     let http = http_client()?;
+    info!("Loading markets");
     let morpho_markets = morpho::load_markets(&http).await?;
     let pendle_markets = pendle::load_markets(&http).await?;
 
@@ -39,6 +45,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let now = Utc::now();
     let markets = select_markets(matches, now, MIN_DAYS);
 
+    info!("Loading tokens, rates and prices");
     let tokens = load_tokens(&http, token_addresses(&markets)).await;
 
     let mut prices = HashMap::new();
@@ -48,8 +55,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             Ok(Some(price)) => {
                 prices.insert(address.clone(), price);
             }
-            Ok(None) => eprintln!("Warning: Morpho has no price for token {address}"),
-            Err(error) => eprintln!("Warning: could not load price of {address}: {error}"),
+            Ok(None) => warn!("Morpho has no price for token {address}"),
+            Err(error) => warn!("Could not load price of {address}: {error}"),
         }
     }
 
@@ -63,7 +70,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 LoanInfo::new(&state, decimals, prices.get(token).copied(), loan_usd)
             }
             Err(error) => {
-                eprintln!("Warning: could not load state of {id}: {error}");
+                warn!("Could not load state of {id}: {error}");
                 LoanInfo::default()
             }
         };
@@ -108,6 +115,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Logs go to stderr, so stdout has only the table. `RUST_LOG` changes the level.
+fn init_logging() {
+    let filter = EnvFilter::builder()
+        .with_default_directive(LevelFilter::INFO.into())
+        .from_env_lossy();
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(stderr)
+        .with_ansi(stderr().is_terminal())
+        .init();
+}
+
 /// Loads tokens from Morpho, and the ones it can't give me from Pendle's token list.
 async fn load_tokens(
     http: &reqwest::Client,
@@ -128,7 +147,7 @@ async fn load_tokens(
     }
 
     let mut pendle_tokens = pendle::load_tokens(http).await.unwrap_or_else(|error| {
-        eprintln!("Warning: could not load Pendle's token list: {error}");
+        warn!("Could not load Pendle's token list: {error}");
         HashMap::new()
     });
     for (address, error) in missing {
@@ -136,7 +155,7 @@ async fn load_tokens(
             Some(token) => {
                 tokens.insert(address, token);
             }
-            None => eprintln!("Warning: could not load token {address}: {error}"),
+            None => warn!("Could not load token {address}: {error}"),
         }
     }
     tokens
@@ -169,20 +188,27 @@ async fn add_swaps(
     let prices = match pendle::load_prices(http, &addresses).await {
         Ok(prices) => prices,
         Err(error) => {
-            eprintln!("Warning: could not load Pendle prices: {error}");
+            warn!("Could not load Pendle prices: {error}");
             return;
         }
     };
     for address in addresses.iter().filter(|a| !prices.contains_key(*a)) {
-        eprintln!("Warning: Pendle has no price for token {address}");
+        warn!("Pendle has no price for token {address}");
     }
 
-    for offer in &mut offers {
+    let total = offers.len();
+    for (index, offer) in offers.iter_mut().enumerate() {
         let loan_token = &offer.market.morpho.loan_token;
         let pt = &offer.market.pendle.pt;
         let Some(&loan_price) = prices.get(loan_token) else {
             continue;
         };
+        info!(
+            "Getting quote {} of {total}: {}, loan token {}",
+            index + 1,
+            symbol(tokens, pt),
+            symbol(tokens, loan_token)
+        );
         let amount = (swap_usd, loan_price);
         let Some(pt_received) = quote_swap(http, tokens, loan_token, amount, pt).await else {
             continue;
@@ -199,6 +225,11 @@ async fn add_swaps(
     }
 }
 
+/// The token's symbol, or its address if the token is unknown.
+fn symbol<'a>(tokens: &'a HashMap<String, Token>, address: &'a str) -> &'a str {
+    tokens.get(address).map_or(address, |t| &t.symbol)
+}
+
 /// What Morpho's oracle says one PT is worth, in the loan token.
 async fn load_oracle_price(
     http: &reqwest::Client,
@@ -211,14 +242,11 @@ async fn load_oracle_price(
     match morpho::load_oracle_price(http, &market.oracle).await {
         Ok(Some(raw)) => Some(oracle_price(raw, loan_token.decimals, pt.decimals)),
         Ok(None) => {
-            eprintln!("Warning: Morpho has no oracle price for {}", pt.symbol);
+            warn!("Morpho has no oracle price for {}", pt.symbol);
             None
         }
         Err(error) => {
-            eprintln!(
-                "Warning: could not load the oracle price of {}: {error}",
-                pt.symbol
-            );
+            warn!("Could not load the oracle price of {}: {error}", pt.symbol);
             None
         }
     }
@@ -234,7 +262,7 @@ async fn quote_exit(
     let pendle = &offer.market.pendle;
     let loan_token = &offer.market.morpho.loan_token;
     let (Some(payout_token), Some(rate)) = (&pendle.payout_token, pendle.payout_rate) else {
-        eprintln!("Warning: no known payout for {}", pendle.name);
+        warn!("No known payout for {}", pendle.name);
         return None;
     };
     if payout_token == loan_token {
@@ -256,8 +284,8 @@ async fn quote_swap(
     match pendle::load_quote(http, from, amount, to).await {
         Ok(raw) => Some(raw as f64 / 10f64.powi(to_token.decimals.into())),
         Err(error) => {
-            eprintln!(
-                "Warning: could not get a quote from {} to {}: {error}",
+            warn!(
+                "Could not get a quote from {} to {}: {error}",
                 from_token.symbol, to_token.symbol
             );
             None
