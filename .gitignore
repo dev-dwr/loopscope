@@ -12,6 +12,7 @@ node_modules/
 /frontend/.netlify/
 /frontend/.wrangler/
 /frontend/.output/
+/frontend/.vscode/
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 *.tsbuildinfo

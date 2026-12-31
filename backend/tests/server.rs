@@ -70,6 +70,13 @@ fn offer() -> Offer {
 
 fn complete_offer() -> Offer {
     Offer {
+        market: MatchedMarket {
+            pendle: PendleMarket {
+                pt_yield: Some(0.082),
+                ..offer().market.pendle
+            },
+            ..offer().market
+        },
         loan: LoanInfo {
             apy_after_loan: Some(0.0466),
             available_usd: Some(320_524.0),
@@ -82,7 +89,6 @@ fn complete_offer() -> Offer {
             apy: 0.06,
             days: 27.5,
         }),
-        ..offer()
     }
 }
 
@@ -215,9 +221,9 @@ fn complete_loop_has_every_value_as_a_plain_number() {
             pendle: PendleMarket {
                 // Exactly one year, so the yearly profit is easy to check.
                 expiry: now() + TimeDelta::days(365),
-                ..offer().market.pendle
+                ..complete_offer().market.pendle
             },
-            ..offer().market
+            ..complete_offer().market
         },
         ..complete_offer()
     };
@@ -233,6 +239,7 @@ fn complete_loop_has_every_value_as_a_plain_number() {
     assert_eq!(row["loan_token"], "USDC");
     assert_eq!(row["days_left"], 365);
     assert_eq!(row["drop_to_liquidation"], 0.125);
+    assert_eq!(row["pt_yield"], 0.082);
     assert_eq!(row["apy_after_loan"], 0.0466);
     assert_eq!(row["entry_cost"], 6.5);
     assert_eq!(row["exit_value"], 5080.0);
@@ -299,6 +306,7 @@ fn missing_values_are_null_and_names_fall_back() {
             "expiry": "2027-01-07T00:00:00Z",
             "days_left": 5,
             "drop_to_liquidation": null,
+            "pt_yield": null,
             "apy_after_loan": null,
             "entry_cost": null,
             "exit_value": null,
