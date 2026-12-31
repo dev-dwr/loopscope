@@ -3,6 +3,7 @@ import {
   averageLabel,
   formatAgo,
   formatDate,
+  formatGwei,
   formatPercent,
   formatUsd,
   formatWholeUsd,
@@ -42,6 +43,14 @@ describe('formatPercent', () => {
     ['shows a negative value', -0.05, '-5.0%'],
     ['shows zero as a value, not as missing', 0, '0.0%'],
     ['shows "-" when missing', null, '-'],
+  ])
+})
+
+describe('formatGwei', () => {
+  testEach(formatGwei, [
+    ['keeps two digits of a small price', 0.10482, '0.1 gwei'],
+    ['does not round a very small price to zero', 0.0616, '0.062 gwei'],
+    ['shows a high price', 23.4, '23 gwei'],
   ])
 })
 

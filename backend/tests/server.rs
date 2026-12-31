@@ -4,7 +4,8 @@ use std::sync::Arc;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use axum::response::{IntoResponse, Response};
-use backend::clients::{ApiError, http_client};
+use backend::calc::{EntryParts, Gas};
+use backend::clients::{ApiError, http_client, rpc};
 use backend::domain::{
     AverageRate, LoanInfo, MatchedMarket, MorphoMarket, Offer, PendleMarket, Token,
 };
@@ -18,7 +19,7 @@ const MARKET_ID: &str = "0x0c93c623fd2a78a20c93c623fd2a78a20c93c623fd2a78a20c93c
 
 async fn get(uri: &str) -> Response {
     let request = Request::get(uri).body(Body::empty()).unwrap();
-    router(http_client().unwrap())
+    router(http_client().unwrap(), rpc::DEFAULT_URL.to_string())
         .oneshot(request)
         .await
         .unwrap()
@@ -61,7 +62,10 @@ fn offer() -> Offer {
         },
         loan: LoanInfo::default(),
         drop_to_liquidation: None,
+        start_swap_cost: None,
         entry_cost: None,
+        entry_parts: None,
+        payout_value: None,
         exit_value: None,
         debt_at_expiry: None,
         average_rate: None,
@@ -82,7 +86,14 @@ fn complete_offer() -> Offer {
             available_usd: Some(320_524.0),
         },
         drop_to_liquidation: Some(0.125),
+        start_swap_cost: Some(0.0),
         entry_cost: Some(6.5),
+        entry_parts: Some(EntryParts {
+            token_swap: 2.0,
+            pendle_fee: 4.0,
+            price_impact: 0.5,
+        }),
+        payout_value: Some(5_079.0),
         exit_value: Some(5_080.0),
         debt_at_expiry: Some(4_005.0),
         average_rate: Some(AverageRate {
@@ -108,6 +119,7 @@ fn scan(offer: Offer, tokens: HashMap<String, Token>) -> Scan {
     Scan {
         offers: vec![offer],
         tokens,
+        gas: None,
         hidden: Hidden {
             leverage_too_high: 12,
             loan_too_big: 3,
@@ -208,6 +220,7 @@ fn response_has_the_inputs_the_time_and_the_hidden_counts() {
             "leverage": 5.0,
             "loan": 4000.0,
             "scanned_at": "2027-01-01T00:00:00Z",
+            "gas": null,
             "hidden": { "leverage_too_high": 12, "loan_too_big": 3, "liquidated": 1 },
         })
     );
@@ -242,6 +255,15 @@ fn complete_loop_has_every_value_as_a_plain_number() {
     assert_eq!(row["pt_yield"], 0.082);
     assert_eq!(row["apy_after_loan"], 0.0466);
     assert_eq!(row["entry_cost"], 6.5);
+    assert_eq!(row["start_swap_cost"], 0.0);
+    assert_eq!(row["token_swap_cost"], 2.0);
+    assert_eq!(row["pendle_fee"], 4.0);
+    assert_eq!(row["price_impact"], 0.5);
+    assert_eq!(row["exit_cost"], -1.0);
+    assert_eq!(row["interest"], 5.0);
+    assert_eq!(row["end_swap_cost"], 0.0);
+    // 5079 - (5000 - 6.5)
+    assert_eq!(row["pt_gain"], 85.5);
     assert_eq!(row["exit_value"], 5080.0);
     assert_eq!(row["debt_at_expiry"], 4005.0);
     assert_eq!(row["profit"], 75.0);
@@ -261,8 +283,42 @@ fn complete_loop_has_every_value_as_a_plain_number() {
     close("profit_at_average_apy", -160.0);
 }
 
+/// 1,000 gwei x 1.43 and 1.07 million gas = 1.43 and 1.07 ETH.
 #[test]
-fn missing_average_rate_is_null_only_in_its_three_values() {
+fn gas_is_in_every_profit_number_except_the_profit_before_gas() {
+    // Arrange
+    let mut offer = complete_offer();
+    offer.market.pendle.expiry = now() + TimeDelta::days(365);
+    let mut scan = scan(offer, tokens());
+    scan.gas = Some(Gas {
+        price_gwei: 1_000.0,
+        eth_price: 10.0,
+    });
+
+    // Act
+    let json = to_json(&scan);
+
+    // Assert
+    let close = |actual: &Value, expected: f64| {
+        let number = actual.as_f64().unwrap();
+        assert!((number - expected).abs() < 1e-3, "{expected}: {number}");
+    };
+    close(&json["gas"]["price_gwei"], 1_000.0);
+    close(&json["gas"]["eth_price"], 10.0);
+    close(&json["gas"]["entry_cost"], 14.3);
+    close(&json["gas"]["exit_cost"], 10.7);
+    let row = &json["loops"][0];
+    close(&row["profit"], 75.0);
+    close(&row["profit_after_gas"], 50.0);
+    close(&row["profit_per_year"], 0.05);
+    // (5080 - 1000 - 25) / 4000 - 1
+    close(&row["break_even_apy"], 0.01375);
+    close(&row["profit_at_double_rate"], -317.8);
+    close(&row["profit_at_average_apy"], -185.0);
+}
+
+#[test]
+fn missing_average_rate_and_gas_are_null_only_in_their_own_values() {
     // Arrange
     let offer = Offer {
         average_rate: None,
@@ -283,7 +339,12 @@ fn missing_average_rate_is_null_only_in_its_three_values() {
     missing.sort_unstable();
     assert_eq!(
         missing,
-        ["average_apy", "average_apy_days", "profit_at_average_apy"]
+        [
+            "average_apy",
+            "average_apy_days",
+            "profit_after_gas",
+            "profit_at_average_apy"
+        ]
     );
     assert_eq!(row["profit"], 75.0);
 }
@@ -308,10 +369,19 @@ fn missing_values_are_null_and_names_fall_back() {
             "drop_to_liquidation": null,
             "pt_yield": null,
             "apy_after_loan": null,
+            "pt_gain": null,
+            "start_swap_cost": null,
             "entry_cost": null,
+            "token_swap_cost": null,
+            "pendle_fee": null,
+            "price_impact": null,
+            "exit_cost": null,
+            "interest": null,
+            "end_swap_cost": null,
             "exit_value": null,
             "debt_at_expiry": null,
             "profit": null,
+            "profit_after_gas": null,
             "profit_per_year": null,
             "break_even_apy": null,
             "profit_at_double_rate": null,

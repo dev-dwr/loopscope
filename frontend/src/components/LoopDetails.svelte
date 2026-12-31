@@ -1,18 +1,21 @@
 <script lang="ts">
-  import { morphoLink, type Loop } from '../lib/api'
+  import { morphoLink, type Gas, type Loop } from '../lib/api'
+  import { costRows } from '../lib/costs'
   import { averageLabel, formatDate, formatPercent, formatUsd } from '../lib/format'
 
-  let { loop, amount }: { loop: Loop; amount: number } = $props()
+  let { loop, gas }: { loop: Loop; gas: Gas | null } = $props()
 </script>
 
 <div class="details">
   <section>
     <h3>Where the profit comes from</h3>
     <dl>
-      <div><dt>You get back</dt><dd>{formatUsd(loop.exit_value)}</dd></div>
-      <div><dt>Debt with interest</dt><dd>{formatUsd(loop.debt_at_expiry && -loop.debt_at_expiry)}</dd></div>
-      <div><dt>Your money</dt><dd>{formatUsd(-amount)}</dd></div>
-      <div class="total"><dt>Profit</dt><dd>{formatUsd(loop.profit)}</dd></div>
+      {#each costRows(loop, gas) as { label, value, note, total } (label)}
+        <div class={{ total }}>
+          <dt>{label}{#if note}<small>{note}</small>{/if}</dt>
+          <dd>{formatUsd(value)}</dd>
+        </div>
+      {/each}
     </dl>
   </section>
   <section>
@@ -26,7 +29,6 @@
     </dl>
   </section>
   <footer>
-    <span>Swap cost to enter: {formatUsd(loop.entry_cost)} (already included)</span>
     <span>Expires {formatDate(loop.expiry)}</span>
     <a href={morphoLink(loop.market_id)} target="_blank" rel="noreferrer">Open on Morpho</a>
   </footer>
@@ -69,6 +71,12 @@
   }
   .total dt {
     color: inherit;
+  }
+  small {
+    display: block;
+    color: var(--muted);
+    font-size: 0.8125rem;
+    font-weight: 400;
   }
   footer {
     grid-column: 1 / -1;

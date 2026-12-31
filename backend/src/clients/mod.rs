@@ -1,6 +1,7 @@
 //code shared by the API clients
 pub mod morpho;
 pub mod pendle;
+pub mod rpc;
 
 use std::time::Duration;
 
@@ -25,6 +26,8 @@ pub enum ApiError {
     BadOraclePrice(String),
     #[error("quote has no route or a bad amount")]
     BadQuote,
+    #[error("the Ethereum node gave no gas price")]
+    BadGasPrice,
 }
 
 pub fn http_client() -> Result<reqwest::Client, ApiError> {

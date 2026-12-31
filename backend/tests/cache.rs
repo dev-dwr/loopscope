@@ -33,6 +33,7 @@ impl FakeScanner {
         Ok(Scan {
             offers: Vec::new(),
             tokens: HashMap::new(),
+            gas: None,
             hidden: Hidden {
                 leverage_too_high: 0,
                 loan_too_big: 0,

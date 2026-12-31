@@ -1,0 +1,65 @@
+import type { Gas, Loop } from './api'
+import { shortToken } from './format'
+
+export const GAS_NOT_INCLUDED = 'gas not included'
+
+export interface CostRow {
+  label: string
+  /** In USD. A cost is negative, unknown is `null`. */
+  value: number | null
+  note?: string
+  /** A sum of the rows above it. */
+  total?: boolean
+}
+
+/** The profit after gas, or before gas if the gas is unknown. */
+export function shownProfit(loop: Pick<Loop, 'profit' | 'profit_after_gas'>): number | null {
+  return loop.profit_after_gas ?? loop.profit
+}
+
+/** Everything between the gain of the PT and the profit. The rows that are not totals add up to it. */
+export function costRows(loop: Loop, gas: Gas | null): CostRow[] {
+  return [
+    { label: 'PT gain until expiry', value: loop.pt_gain },
+    // 0 means that the loan token is USDC or USDT, so there is nothing to swap.
+    ...(loop.start_swap_cost === 0
+      ? []
+      : [{ label: `Swap your USDC to ${shortToken(loop.loan_token)}`, value: cost(loop.start_swap_cost) }]),
+    ...entryRows(loop),
+    { label: 'Swap to exit', value: cost(loop.exit_cost) },
+    { label: 'Borrow interest', value: cost(loop.interest) },
+    ...(loop.end_swap_cost === 0
+      ? []
+      : [
+          {
+            label: 'Swap what is left to USDC',
+            value: cost(loop.end_swap_cost),
+            note: 'estimate, same % as the first swap',
+          },
+        ]),
+    ...profitRows(loop, gas),
+  ]
+}
+
+function entryRows(loop: Loop): CostRow[] {
+  if (loop.token_swap_cost === null) return [{ label: 'Cost to enter', value: cost(loop.entry_cost) }]
+  return [
+    { label: 'Token swap to enter', value: cost(loop.token_swap_cost) },
+    { label: 'Pendle fee', value: cost(loop.pendle_fee) },
+    { label: 'Price impact', value: cost(loop.price_impact) },
+  ]
+}
+
+function profitRows(loop: Loop, gas: Gas | null): CostRow[] {
+  if (!gas) return [{ label: 'Profit', value: loop.profit, note: GAS_NOT_INCLUDED, total: true }]
+  return [
+    { label: 'Profit before gas', value: loop.profit, total: true },
+    { label: 'Gas to open', value: cost(gas.entry_cost) },
+    { label: 'Gas to close', value: cost(gas.exit_cost), note: "estimate, at today's gas price" },
+    { label: 'Profit after gas', value: loop.profit_after_gas, total: true },
+  ]
+}
+
+function cost(value: number | null): number | null {
+  return value === null ? null : 0 - value
+}

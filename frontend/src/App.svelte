@@ -2,7 +2,8 @@
   import { loadLoops, type ScanResult } from './lib/api'
   import { filterLoops, type Filter } from './lib/color'
   import Filters from './components/Filters.svelte'
-  import { formatAgo, formatWholeUsd } from './lib/format'
+  import { GAS_NOT_INCLUDED } from './lib/costs'
+  import { formatAgo, formatGwei, formatWholeUsd } from './lib/format'
   import LoopTable from './components/LoopTable.svelte'
   import ScanForm from './components/ScanForm.svelte'
 
@@ -55,6 +56,7 @@
       <p class="summary">
         <span>{formatWholeUsd(result.amount)} at {result.leverage}x</span>
         <span>Updated {formatAgo(Date.parse(result.scanned_at), now)}</span>
+        <span>{result.gas ? `Gas ${formatGwei(result.gas.price_gwei)}` : `Profit before gas, ${GAS_NOT_INCLUDED}`}</span>
         <span>
           Hidden: {result.hidden.leverage_too_high} leverage too high, {result.hidden.loan_too_big} loan too big,
           {result.hidden.liquidated} would be liquidated
@@ -62,13 +64,13 @@
       </p>
       <Filters loops={result.loops} selected={filter} onselect={(chosen) => (filter = chosen)} />
       {#if shown.length > 0}
-        <LoopTable loops={shown} amount={result.amount} />
+        <LoopTable loops={shown} gas={result.gas} />
       {:else}
         <p class="message">{result.loops.length > 0 ? 'No loops in this group.' : 'No loops found for these inputs.'}</p>
       {/if}
     </section>
   {/if}
-  <p class="note">Before gas. Uses today's rates and prices.</p>
+  <p class="note">Uses today's rates, prices and gas.</p>
 </main>
 
 <style>

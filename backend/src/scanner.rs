@@ -7,11 +7,13 @@ use futures::{StreamExt, stream};
 use tracing::{info, warn};
 
 use crate::calc::{
-    debt, debt_at_expiry, drop_to_liquidation, entry_cost, ltv, oracle_price, raw_amount, real_ltv,
+    Gas, debt, debt_at_expiry, drop_to_liquidation, entry_cost, entry_parts, ltv, oracle_price,
+    raw_amount, real_ltv,
 };
-use crate::clients::{ApiError, morpho, pendle};
+use crate::clients::{ApiError, morpho, pendle, rpc};
 use crate::domain::{
-    AverageRate, DebtPoint, LoanInfo, MatchedMarket, Offer, Token, exact_days_left,
+    AverageRate, DebtPoint, LoanInfo, MatchedMarket, Offer, Token, USDC, exact_days_left,
+    is_start_token,
 };
 use crate::matcher::{
     hide_liquidated, match_markets, select_markets, select_offers, sort_by_profit, token_addresses,
@@ -23,12 +25,18 @@ const MIN_DAYS: u32 = 1;
 /// How many requests of one kind run at the same time.
 const PARALLEL: usize = 5;
 
+/// Has the price of ETH.
+const WETH: &str = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
+
 /// The offers to show, highest profit first, and what is needed to show them.
 #[derive(Debug)]
 pub struct Scan {
     pub offers: Vec<Offer>,
     /// By address.
     pub tokens: HashMap<String, Token>,
+    /// `None` if it could not be loaded, or without a loan, because the gas was only
+    /// measured on real loops.
+    pub gas: Option<Gas>,
     pub hidden: Hidden,
     /// The time that the days left were counted from.
     pub now: DateTime<Utc>,
@@ -46,6 +54,7 @@ pub struct Hidden {
 /// Fails only if a market list can't be loaded. Other missing values stay unknown.
 pub(crate) async fn scan(
     http: &reqwest::Client,
+    rpc_url: &str,
     amount_usd: f64,
     leverage: f64,
 ) -> Result<Scan, ApiError> {
@@ -57,8 +66,15 @@ pub(crate) async fn scan(
     let markets = select_markets(matches, now, MIN_DAYS);
 
     info!("Loading tokens, rates and prices");
-    let tokens = load_tokens(http, token_addresses(&markets)).await;
+    let mut addresses = token_addresses(&markets);
+    addresses.insert(USDC.to_string());
+    let tokens = load_tokens(http, addresses).await;
     let prices = load_loan_prices(http, &markets).await;
+    let gas = if loan_usd > 0.0 {
+        load_gas(http, rpc_url).await
+    } else {
+        None
+    };
     let offers = load_offers(http, markets, &tokens, &prices, now, loan_usd, my_ltv).await;
 
     let mut selection = select_offers(offers, loan_usd);
@@ -74,6 +90,7 @@ pub(crate) async fn scan(
     Ok(Scan {
         offers: selection.offers,
         tokens,
+        gas,
         hidden: Hidden {
             leverage_too_high: selection.leverage_too_high,
             loan_too_big: selection.loan_too_big,
@@ -166,6 +183,28 @@ async fn load_loan_prices(
     prices
 }
 
+/// Loads the gas price and the ETH price. `None` if one of them can't be loaded.
+async fn load_gas(http: &reqwest::Client, rpc_url: &str) -> Option<Gas> {
+    let (price_gwei, eth_price) = tokio::join!(
+        rpc::load_gas_price(http, rpc_url),
+        morpho::load_price(http, WETH)
+    );
+    let price_gwei = price_gwei
+        .inspect_err(|error| warn!("Could not load the gas price: {error}"))
+        .ok()?;
+    let eth_price = eth_price
+        .inspect_err(|error| warn!("Could not load the ETH price: {error}"))
+        .ok()?
+        .filter(|price| *price > 0.0);
+    if eth_price.is_none() {
+        warn!("Morpho has no price for ETH");
+    }
+    Some(Gas {
+        price_gwei,
+        eth_price: eth_price?,
+    })
+}
+
 /// Loads the state of every market and makes an offer from it, without the swaps
 /// and the average rate.
 async fn load_offers(
@@ -204,11 +243,15 @@ async fn load_offers(
         let debt_at_expiry = loan
             .apy_after_loan
             .map(|apy| debt_at_expiry(loan_usd, apy, days));
+        let start_swap_cost = is_start_token(&market.morpho.loan_token).then_some(0.0);
         offers.push(Offer {
             market,
             loan,
             drop_to_liquidation: Some(drop_to_liquidation),
+            start_swap_cost,
             entry_cost: None,
+            entry_parts: None,
+            payout_value: None,
             exit_value: None,
             debt_at_expiry,
             average_rate: None,
@@ -217,7 +260,8 @@ async fn load_offers(
     offers
 }
 
-/// Quotes the swaps into the PT and out of its payout, one at a time.
+/// Quotes the swap of my own money, the swap into the PT and the one out of its payout,
+/// one at a time.
 /// Also sets the real drop to liquidation. Only for offers with a positive spread.
 /// What can't be loaded stays unknown.
 async fn add_swaps(
@@ -227,7 +271,6 @@ async fn add_swaps(
     amount_usd: f64,
     loan_usd: f64,
 ) {
-    let swap_usd = amount_usd + loan_usd;
     let mut offers: Vec<&mut Offer> = offers
         .iter_mut()
         .filter(|o| o.spread().is_some_and(|spread| spread > 0.0))
@@ -238,8 +281,13 @@ async fn add_swaps(
 
     let addresses: BTreeSet<String> = offers
         .iter()
-        .flat_map(|o| [&o.market.morpho.loan_token, &o.market.pendle.pt])
+        .flat_map(|o| {
+            [&o.market.morpho.loan_token, &o.market.pendle.pt]
+                .into_iter()
+                .chain(&o.market.pendle.payout_token)
+        })
         .cloned()
+        .chain([USDC.to_string()])
         .collect();
     let prices = match pendle::load_prices(http, &addresses).await {
         Ok(prices) => prices,
@@ -254,6 +302,8 @@ async fn add_swaps(
 
     let oracle_prices = load_oracle_prices(http, &offers).await;
     let total = offers.len();
+    // My own money after the first swap, by loan token. Markets can share a loan token.
+    let mut own_money: HashMap<String, Option<f64>> = HashMap::new();
     for (index, (offer, raw_price)) in offers.iter_mut().zip(oracle_prices).enumerate() {
         let loan_token = &offer.market.morpho.loan_token;
         let pt = &offer.market.pendle.pt;
@@ -266,19 +316,62 @@ async fn add_swaps(
             symbol(tokens, pt),
             symbol(tokens, loan_token)
         );
-        let amount = (swap_usd, loan_price);
-        let Some(pt_received) = quote_swap(http, tokens, loan_token, amount, pt).await else {
+        let own_usd = match own_money.get(loan_token) {
+            Some(&own_usd) => own_usd,
+            None => {
+                let own_usd = swap_own_money(http, tokens, &prices, amount_usd, loan_token).await;
+                own_money.insert(loan_token.clone(), own_usd);
+                own_usd
+            }
+        };
+        let Some(own_usd) = own_usd else {
             continue;
         };
+        offer.start_swap_cost = Some(amount_usd - own_usd);
+        let swap_usd = own_usd + loan_usd;
+        let amount = (swap_usd, loan_price);
+        let Some(entry) = quote_swap(http, tokens, loan_token, amount, pt).await else {
+            continue;
+        };
+        let pt_received = entry.received;
         offer.drop_to_liquidation = pt_oracle_price(tokens, offer, raw_price)
             .map(|price| real_ltv(loan_usd / loan_price, pt_received, price))
             .map(|ltv| drop_to_liquidation(ltv, offer.market.morpho.max_ltv));
         let pt_price = prices.get(pt).copied();
         offer.entry_cost = pt_price.and_then(|p| entry_cost(swap_usd, pt_received, p));
+        offer.entry_parts = offer
+            .entry_cost
+            .zip(entry.external_impact.zip(entry.pendle_fee))
+            .map(|(cost, (impact, fee))| entry_parts(cost, swap_usd, impact, fee));
+        offer.payout_value = payout_value(offer, &prices, pt_received);
         offer.exit_value = quote_exit(http, tokens, offer, pt_received)
             .await
             .map(|received| received * loan_price);
     }
+}
+
+/// What my own money is worth after I swap it from USDC into the loan token, in USD.
+async fn swap_own_money(
+    http: &reqwest::Client,
+    tokens: &HashMap<String, Token>,
+    prices: &HashMap<String, f64>,
+    amount_usd: f64,
+    loan_token: &str,
+) -> Option<f64> {
+    if is_start_token(loan_token) {
+        return Some(amount_usd);
+    }
+    let amount = (amount_usd, *prices.get(USDC)?);
+    let swap = quote_swap(http, tokens, USDC, amount, loan_token).await?;
+    Some(swap.received * prices.get(loan_token)?)
+}
+
+/// What the payout is worth at the market price.
+fn payout_value(offer: &Offer, prices: &HashMap<String, f64>, pt_received: f64) -> Option<f64> {
+    let pendle = &offer.market.pendle;
+    let price = prices.get(pendle.payout_token.as_ref()?)?;
+    let rate = pendle.payout_rate.filter(|rate| *rate > 0.0)?;
+    Some(pt_received / rate * price)
 }
 
 /// Loads the average borrow rate of every offer. What can't be loaded stays unknown.
@@ -383,21 +476,34 @@ async fn quote_exit(
     if payout_token == loan_token {
         return (rate > 0.0).then_some(pt_received / rate);
     }
-    quote_swap(http, tokens, payout_token, (pt_received, rate), loan_token).await
+    quote_swap(http, tokens, payout_token, (pt_received, rate), loan_token)
+        .await
+        .map(|swap| swap.received)
 }
 
-/// How many `to` tokens I get. The amount of `from` is given as a value and the value of one token.
+/// What I get for a swap, in whole tokens. The rest is from the quote.
+struct Swap {
+    received: f64,
+    external_impact: Option<f64>,
+    pendle_fee: Option<f64>,
+}
+
+/// Quotes a swap from one token to another. The amount of `from` is given as a value and the value of one token.
 async fn quote_swap(
     http: &reqwest::Client,
     tokens: &HashMap<String, Token>,
     from: &str,
     (value, price): (f64, f64),
     to: &str,
-) -> Option<f64> {
+) -> Option<Swap> {
     let (from_token, to_token) = (tokens.get(from)?, tokens.get(to)?);
     let amount = raw_amount(value, price, from_token.decimals)?;
     match pendle::load_quote(http, from, amount, to).await {
-        Ok(raw) => Some(raw as f64 / 10f64.powi(to_token.decimals.into())),
+        Ok(quote) => Some(Swap {
+            received: quote.received as f64 / 10f64.powi(to_token.decimals.into()),
+            external_impact: quote.external_impact,
+            pendle_fee: quote.pendle_fee,
+        }),
         Err(error) => {
             warn!(
                 "Could not get a quote from {} to {}: {error}",

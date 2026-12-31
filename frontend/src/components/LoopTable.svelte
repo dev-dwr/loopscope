@@ -1,10 +1,11 @@
 <script lang="ts">
-  import type { Loop } from '../lib/api'
+  import type { Gas, Loop } from '../lib/api'
   import { isLowMargin, loopColor } from '../lib/color'
+  import { shownProfit } from '../lib/costs'
   import { formatPercent, formatUsd, shortPtName, shortToken } from '../lib/format'
   import LoopDetails from './LoopDetails.svelte'
 
-  let { loops, amount }: { loops: Loop[]; amount: number } = $props()
+  let { loops, gas }: { loops: Loop[]; gas: Gas | null } = $props()
 
   const meanings = {
     green: 'passes the checks',
@@ -47,7 +48,7 @@
             </span>
           </button>
         </td>
-        <td class="profit">{formatUsd(loop.profit)}</td>
+        <td class="profit">{formatUsd(shownProfit(loop))}</td>
         <td>{formatPercent(loop.profit_per_year)}</td>
         <td>{loop.days_left}</td>
         <td>
@@ -59,7 +60,7 @@
       </tr>
       {#if openId === loop.market_id}
         <tr class="opened">
-          <td colspan="5"><LoopDetails {loop} {amount} /></td>
+          <td colspan="5"><LoopDetails {loop} {gas} /></td>
         </tr>
       {/if}
     {/each}

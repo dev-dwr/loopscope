@@ -4,9 +4,19 @@ export interface ScanResult {
   leverage: number
   loan: number
   scanned_at: string
+  /** The same for every loop. */
+  gas: Gas | null
   hidden: Hidden
   /** Highest profit first, unknown profits last. */
   loops: Loop[]
+}
+
+export interface Gas {
+  price_gwei: number
+  eth_price: number
+  entry_cost: number
+  /** An estimate at today's gas price. */
+  exit_cost: number
 }
 
 export interface Hidden {
@@ -15,6 +25,7 @@ export interface Hidden {
   liquidated: number
 }
 
+/** The profit per year, at the break-even rate and at other rates is after gas, or before gas if `gas` is `null`. */
 export interface Loop {
   market_id: string
   pt: string
@@ -24,10 +35,23 @@ export interface Loop {
   drop_to_liquidation: number | null
   pt_yield: number | null
   apy_after_loan: number | null
+  pt_gain: number | null
+  /** Your own money from USDC into the loan token. 0 if the loan token is USDC or USDT. */
+  start_swap_cost: number | null
+  /** The sum of the next three values. */
   entry_cost: number | null
+  token_swap_cost: number | null
+  pendle_fee: number | null
+  price_impact: number | null
+  exit_cost: number | null
+  interest: number | null
+  /** What is left back into USDC. An estimate from the cost of the first swap. */
+  end_swap_cost: number | null
   exit_value: number | null
   debt_at_expiry: number | null
+  /** Before gas. */
   profit: number | null
+  profit_after_gas: number | null
   profit_per_year: number | null
   break_even_apy: number | null
   profit_at_double_rate: number | null

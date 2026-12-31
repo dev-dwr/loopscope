@@ -1,15 +1,19 @@
 use std::error::Error;
 use std::io::{IsTerminal, stderr};
 
-use backend::clients::http_client;
+use backend::clients::{http_client, rpc};
 use backend::server::serve;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::EnvFilter;
 
+/// The environment variable with the address of an Ethereum node.
+const RPC_VARIABLE: &str = "ETH_RPC_URL";
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     init_logging();
-    serve(http_client()?).await?;
+    let rpc_url = rpc::url_or_default(std::env::var(RPC_VARIABLE).ok());
+    serve(http_client()?, rpc_url).await?;
     Ok(())
 }
 

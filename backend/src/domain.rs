@@ -2,9 +2,18 @@
 use chrono::{DateTime, Utc};
 
 use crate::calc::{
-    apy_from_growth, borrow_apy, break_even_apy, debt_at_expiry, profit, profit_at_double_rate,
+    EntryParts, apy_from_growth, borrow_apy, break_even_apy, debt_at_expiry, end_swap_cost, profit,
     utilization,
 };
+
+/// I start and end every loop with USDC, or with USDT if that is the loan token.
+pub const USDC: &str = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
+const USDT: &str = "0xdac17f958d2ee523a2206206994597c13d831ec7";
+
+/// True if I don't need to swap my own money. The address must be normalized.
+pub fn is_start_token(address: &str) -> bool {
+    address == USDC || address == USDT
+}
 
 const SECONDS_PER_DAY: f64 = 24.0 * 60.0 * 60.0;
 
@@ -145,7 +154,13 @@ pub struct Offer {
     pub market: MatchedMarket,
     pub loan: LoanInfo,
     pub drop_to_liquidation: Option<f64>,
+    /// What it costs to swap my own money from USDC into the loan token.
+    /// 0 if the loan token is USDC or USDT.
+    pub start_swap_cost: Option<f64>,
     pub entry_cost: Option<f64>,
+    pub entry_parts: Option<EntryParts>,
+    /// What the payout is worth at the market price, before I swap it.
+    pub payout_value: Option<f64>,
     /// What the payout is worth after I swap it into the loan token.
     pub exit_value: Option<f64>,
     pub debt_at_expiry: Option<f64>,
@@ -158,37 +173,100 @@ impl Offer {
         Some(self.market.pendle.pt_yield? - self.loan.apy_after_loan?)
     }
 
-    /// `None` if any value in the row is missing, even one that the profit does not use.
+    /// Before gas. `None` if a value that every complete offer has is missing,
+    /// even one that the profit does not use.
     pub fn profit(&self, amount_usd: f64) -> Option<f64> {
         self.drop_to_liquidation?;
         self.entry_cost?;
-        Some(profit(self.exit_value?, self.debt_at_expiry?, amount_usd))
+        self.profit_with_debt(self.debt_at_expiry?, amount_usd)
     }
 
+    fn profit_with_debt(&self, debt: f64, amount_usd: f64) -> Option<f64> {
+        let exit_value = self.exit_value?;
+        let end_swap = end_swap_cost(exit_value - debt, self.start_swap_cost?, amount_usd);
+        Some(profit(exit_value, debt, amount_usd) - end_swap)
+    }
+
+    /// An estimate of what it costs to swap what is left back into USDC.
+    pub fn end_swap_cost(&self, amount_usd: f64) -> Option<f64> {
+        let start_swap_cost = self.start_swap_cost?;
+        if start_swap_cost == 0.0 {
+            return Some(0.0);
+        }
+        let left = self.exit_value? - self.debt_at_expiry?;
+        Some(end_swap_cost(left, start_swap_cost, amount_usd))
+    }
+
+    /// What I lose when I swap the payout into the loan token.
+    /// Negative when the swap pays more than the market price.
+    pub fn exit_cost(&self) -> Option<f64> {
+        Some(self.payout_value? - self.exit_value?)
+    }
+
+    pub fn interest(&self, loan_usd: f64) -> Option<f64> {
+        Some(self.debt_at_expiry? - loan_usd)
+    }
+
+    /// How much more the payout is worth than the PT I bought.
+    pub fn pt_gain(&self, amount_usd: f64, loan_usd: f64) -> Option<f64> {
+        let pt_value = amount_usd - self.start_swap_cost? + loan_usd - self.entry_cost?;
+        Some(self.payout_value? - pt_value)
+    }
+
+    /// The borrow APY where nothing is left of the profit after `gas_usd`.
     /// `None` if the profit is unknown, or if no borrow APY gives a profit of zero.
-    pub fn break_even_apy(&self, amount_usd: f64, loan_usd: f64, days: f64) -> Option<f64> {
+    pub fn break_even_apy(
+        &self,
+        amount_usd: f64,
+        loan_usd: f64,
+        days: f64,
+        gas_usd: f64,
+    ) -> Option<f64> {
         self.profit(amount_usd)?;
-        break_even_apy(self.exit_value?, amount_usd, loan_usd, days)
+        let kept = 1.0 - self.start_swap_cost? / amount_usd;
+        if kept <= 0.0 {
+            return None;
+        }
+        // The swap at the end takes its percent from this, so it must be more than I need.
+        let needed = (amount_usd + gas_usd) / kept;
+        break_even_apy(self.exit_value?, needed, loan_usd, days)
     }
 
-    /// `None` if the profit is unknown.
-    pub fn profit_at_double_rate(&self, amount_usd: f64, loan_usd: f64, days: f64) -> Option<f64> {
-        self.profit(amount_usd)?;
-        let apy = self.loan.apy_after_loan?;
-        Some(profit_at_double_rate(
-            self.exit_value?,
-            amount_usd,
-            loan_usd,
-            apy,
-            days,
-        ))
+    /// After `gas_usd`. `None` if the profit is unknown.
+    pub fn profit_at_double_rate(
+        &self,
+        amount_usd: f64,
+        loan_usd: f64,
+        days: f64,
+        gas_usd: f64,
+    ) -> Option<f64> {
+        let apy = self.loan.apy_after_loan? * 2.0;
+        self.profit_at_rate(apy, amount_usd, loan_usd, days, gas_usd)
     }
 
-    /// `None` if the profit or the average rate is unknown.
-    pub fn profit_at_average_rate(&self, amount_usd: f64, loan_usd: f64, days: f64) -> Option<f64> {
+    /// After `gas_usd`. `None` if the profit or the average rate is unknown.
+    pub fn profit_at_average_rate(
+        &self,
+        amount_usd: f64,
+        loan_usd: f64,
+        days: f64,
+        gas_usd: f64,
+    ) -> Option<f64> {
+        let apy = self.average_rate?.apy;
+        self.profit_at_rate(apy, amount_usd, loan_usd, days, gas_usd)
+    }
+
+    fn profit_at_rate(
+        &self,
+        apy: f64,
+        amount_usd: f64,
+        loan_usd: f64,
+        days: f64,
+        gas_usd: f64,
+    ) -> Option<f64> {
         self.profit(amount_usd)?;
-        let debt = debt_at_expiry(loan_usd, self.average_rate?.apy, days);
-        Some(profit(self.exit_value?, debt, amount_usd))
+        let debt = debt_at_expiry(loan_usd, apy, days);
+        Some(self.profit_with_debt(debt, amount_usd)? - gas_usd)
     }
 }
 

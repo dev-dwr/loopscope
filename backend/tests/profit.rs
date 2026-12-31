@@ -1,4 +1,4 @@
-use backend::calc::{debt_at_expiry, profit, profit_per_year};
+use backend::calc::{debt_at_expiry, end_swap_cost, profit, profit_per_year};
 
 fn assert_close(actual: f64, expected: f64) {
     assert!(
@@ -66,4 +66,34 @@ fn profit_per_year_is_a_fraction_of_my_amount() {
     // Assert
     assert_close(results[0], 0.10);
     assert_close(results[1], -0.10);
+}
+
+// end_swap_cost
+
+/// The first swap cost 2%, so the last one costs 2% of what is left.
+#[test]
+fn end_swap_costs_the_same_percent_as_the_start_swap() {
+    // Arrange
+    let left = 1_100.0;
+    let amount = 1_000.0;
+
+    // Act
+    let results = [20.0, 0.0, -10.0].map(|start_cost| end_swap_cost(left, start_cost, amount));
+
+    // Assert
+    assert_close(results[0], 22.0);
+    assert_close(results[1], 0.0);
+    assert_close(results[2], -11.0);
+}
+
+#[test]
+fn end_swap_is_free_when_nothing_is_left() {
+    // Arrange
+    let left = [0.0, -50.0];
+
+    // Act
+    let results = left.map(|left| end_swap_cost(left, 20.0, 1_000.0));
+
+    // Assert
+    assert_eq!(results, [0.0, 0.0]);
 }

@@ -166,7 +166,10 @@ fn offer(market_id: &str) -> Offer {
         market: matched(market_id, TimeDelta::days(30)),
         loan: LoanInfo::default(),
         drop_to_liquidation: None,
+        start_swap_cost: None,
         entry_cost: None,
+        entry_parts: None,
+        payout_value: None,
         exit_value: None,
         debt_at_expiry: None,
         average_rate: None,
@@ -276,6 +279,7 @@ const AMOUNT_USD: f64 = 1_000.0;
 fn complete_offer(market_id: &str, exit_value: f64) -> Offer {
     Offer {
         drop_to_liquidation: Some(0.1),
+        start_swap_cost: Some(0.0),
         entry_cost: Some(5.0),
         exit_value: Some(exit_value),
         debt_at_expiry: Some(4_000.0),
@@ -315,7 +319,7 @@ fn profit_at_average_rate_uses_the_average_apy() {
     };
 
     // Act
-    let result = offer.profit_at_average_rate(AMOUNT_USD, LOAN_USD, 365.0);
+    let result = offer.profit_at_average_rate(AMOUNT_USD, LOAN_USD, 365.0, 0.0);
 
     // Assert
     assert!((result.unwrap() - 300.0).abs() < 1e-6);
@@ -336,7 +340,7 @@ fn profit_at_average_rate_is_unknown_when_the_average_or_the_profit_is() {
 
     // Act
     let results =
-        [no_average, no_profit].map(|o| o.profit_at_average_rate(AMOUNT_USD, LOAN_USD, 365.0));
+        [no_average, no_profit].map(|o| o.profit_at_average_rate(AMOUNT_USD, LOAN_USD, 365.0, 0.0));
 
     // Assert
     assert_eq!(results, [None; 2]);

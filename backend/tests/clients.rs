@@ -2,7 +2,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::thread;
 
-use backend::clients::{ApiError, get_text, http_client, morpho, pendle, post_json};
+use backend::clients::{ApiError, get_text, http_client, morpho, pendle, post_json, rpc};
 use backend::domain::{PendleMarket, normalize_address};
 use chrono::{DateTime, Utc};
 
@@ -463,10 +463,46 @@ fn quote_is_the_output_of_the_best_route() {
     let json = QUOTE_JSON;
 
     // Act
-    let received = pendle::parse_quote(json).unwrap();
+    let quote = pendle::parse_quote(json).unwrap();
 
     // Assert
-    assert_eq!(received, 5_161_116_919_127_059_139_582);
+    assert_eq!(quote.received, 5_161_116_919_127_059_139_582);
+}
+
+/// Shortened from a real response.
+#[test]
+fn quote_has_the_fee_and_the_impact_of_the_token_swap() {
+    // Arrange
+    let json = r#"{"routes":[{"outputs":[{"amount":"5"}],"data":{"priceImpactBreakDown":{"internalPriceImpact":-0.00095,"externalPriceImpact":-0.00056},"fee":{"usd":4.5579}}}]}"#;
+
+    // Act
+    let quote = pendle::parse_quote(json).unwrap();
+
+    // Assert
+    assert_eq!(quote.pendle_fee, Some(4.5579));
+    assert_eq!(quote.external_impact, Some(-0.00056));
+}
+
+#[test]
+fn quote_works_without_the_fee_and_the_impact() {
+    // Arrange
+    let data = [
+        "",
+        r#","data":null"#,
+        r#","data":{}"#,
+        r#","data":{"fee":{}}"#,
+    ];
+    let jsons = data.map(|d| format!(r#"{{"routes":[{{"outputs":[{{"amount":"5"}}]{d}}}]}}"#));
+
+    // Act
+    let quotes = jsons.map(|json| pendle::parse_quote(&json).unwrap());
+
+    // Assert
+    for quote in quotes {
+        assert_eq!(quote.received, 5);
+        assert_eq!(quote.pendle_fee, None);
+        assert_eq!(quote.external_impact, None);
+    }
 }
 
 #[test]
@@ -594,4 +630,65 @@ async fn status_429_and_500_are_http_errors() {
         };
         assert_eq!(error.status().unwrap().as_u16(), code);
     }
+}
+
+// rpc
+
+#[test]
+fn gas_price_is_read_in_gwei() {
+    // Arrange
+    let json = r#"{"jsonrpc":"2.0","id":1,"result":"0x3b9aca00"}"#;
+
+    // Act
+    let price = rpc::parse_gas_price(json).unwrap();
+
+    // Assert
+    assert_eq!(price, 1.0);
+}
+
+#[test]
+fn gas_price_rejects_errors_and_bad_values() {
+    // Arrange
+    let jsons = [
+        r#"{"error":{"code":-32602,"message":"no"}}"#,
+        r#"{"result":null}"#,
+        r#"{"result":"12"}"#,
+        r#"{"result":"0xzz"}"#,
+        r#"{"result":"0x0"}"#,
+    ];
+
+    // Act
+    let results = jsons.map(rpc::parse_gas_price);
+
+    // Assert
+    for result in results {
+        assert!(matches!(result, Err(ApiError::BadGasPrice)));
+    }
+}
+
+#[test]
+fn rpc_url_is_public_node_unless_it_is_set() {
+    // Arrange
+    let values = [None, Some(""), Some("  "), Some("http://my-node")];
+
+    // Act
+    let urls = values.map(|value| rpc::url_or_default(value.map(str::to_string)));
+
+    // Assert
+    let default = "https://ethereum-rpc.publicnode.com";
+    assert_eq!(urls, [default, default, default, "http://my-node"]);
+}
+
+/// The address can have an API key in it, and errors are logged.
+#[tokio::test]
+async fn rpc_errors_do_not_show_the_address() {
+    // Arrange
+    let http = http_client().unwrap();
+    let url = format!("{}/secret-key", serve_once("403 Forbidden", "{}"));
+
+    // Act
+    let error = rpc::load_gas_price(&http, &url).await.unwrap_err();
+
+    // Assert
+    assert!(!format!("{error} {error:?}").contains("secret-key"));
 }

@@ -71,11 +71,43 @@ struct RawQuote {
 #[derive(Deserialize)]
 struct RawRoute {
     outputs: Vec<RawOutput>,
+    data: Option<RawRouteData>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawRouteData {
+    // Pendle spells it with a capital D.
+    #[serde(rename = "priceImpactBreakDown")]
+    price_impact: Option<RawPriceImpact>,
+    fee: Option<RawFee>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawPriceImpact {
+    external_price_impact: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct RawFee {
+    usd: Option<f64>,
 }
 
 #[derive(Deserialize)]
 struct RawOutput {
     amount: String,
+}
+
+/// What I get for a swap.
+#[derive(Debug, Clone, Copy)]
+pub struct Quote {
+    /// In the smallest unit.
+    pub received: u128,
+    /// In USD.
+    pub pendle_fee: Option<f64>,
+    /// The cost of the part outside Pendle as a fraction, negative when it costs money.
+    pub external_impact: Option<f64>,
 }
 
 #[derive(Debug)]
@@ -194,14 +226,23 @@ pub fn quote_request(from: &str, amount: u128, to: &str) -> String {
     .to_string()
 }
 
-/// The amount received, in the smallest unit. Pendle lists the best route first.
-pub fn parse_quote(json: &str) -> Result<u128, ApiError> {
+/// Pendle lists the best route first.
+pub fn parse_quote(json: &str) -> Result<Quote, ApiError> {
     let raw: RawQuote = serde_json::from_str(json)?;
-    raw.routes
+    let route = raw.routes.into_iter().next().ok_or(ApiError::BadQuote)?;
+    let received = route
+        .outputs
         .first()
-        .and_then(|route| route.outputs.first())
         .and_then(|output| output.amount.parse().ok())
-        .ok_or(ApiError::BadQuote)
+        .ok_or(ApiError::BadQuote)?;
+    let data = route.data.unwrap_or_default();
+    Ok(Quote {
+        received,
+        pendle_fee: data.fee.and_then(|fee| fee.usd),
+        external_impact: data
+            .price_impact
+            .and_then(|impact| impact.external_price_impact),
+    })
 }
 
 pub async fn load_prices(
@@ -222,7 +263,7 @@ pub async fn load_quote(
     from: &str,
     amount: u128,
     to: &str,
-) -> Result<u128, ApiError> {
+) -> Result<Quote, ApiError> {
     let url = "https://api-v2.pendle.finance/core/v3/sdk/1/convert";
     let body = quote_request(from, amount, to);
     parse_quote(&post_json(http, url, body).await?)

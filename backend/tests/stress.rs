@@ -1,4 +1,4 @@
-use backend::calc::{break_even_apy, debt_at_expiry, profit, profit_at_double_rate};
+use backend::calc::{break_even_apy, debt_at_expiry, profit};
 
 fn assert_close(actual: f64, expected: f64) {
     assert!(
@@ -71,22 +71,4 @@ fn break_even_apy_is_unknown_when_the_exit_value_is_below_my_amount() {
 
     // Assert
     assert_eq!(result, None);
-}
-
-// profit_at_double_rate
-
-/// 5% becomes 10%, so the debt is 4,400.
-#[test]
-fn profit_at_double_rate_doubles_the_apy() {
-    // Arrange
-    let exit_value = 5_500.0;
-    let amount = 1_000.0;
-    let loan = 4_000.0;
-    let apy = 0.05;
-
-    // Act
-    let result = profit_at_double_rate(exit_value, amount, loan, apy, 365.0);
-
-    // Assert
-    assert_close(result, 100.0);
 }
