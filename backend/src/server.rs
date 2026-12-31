@@ -147,6 +147,8 @@ struct LoopJson {
     /// The sum of the next three values.
     entry_cost: Option<f64>,
     token_swap_cost: Option<f64>,
+    /// What the token swap turns the loan token into. `null` if it is unknown or there is no swap.
+    token_swap_to: Option<String>,
     pendle_fee: Option<f64>,
     price_impact: Option<f64>,
     exit_cost: Option<f64>,
@@ -222,6 +224,12 @@ impl LoopJson {
             start_swap_cost: offer.start_swap_cost,
             entry_cost: offer.entry_cost,
             token_swap_cost: parts.map(|p| p.token_swap),
+            token_swap_to: offer
+                .pendle_input
+                .as_ref()
+                .filter(|address| **address != morpho.loan_token)
+                .and_then(|address| scan.tokens.get(address))
+                .map(|token| token.symbol.clone()),
             pendle_fee: parts.map(|p| p.pendle_fee),
             price_impact: parts.map(|p| p.price_impact),
             exit_cost: offer.exit_cost(),

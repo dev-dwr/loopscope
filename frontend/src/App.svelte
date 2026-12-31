@@ -64,7 +64,7 @@
       </p>
       <Filters loops={result.loops} selected={filter} onselect={(chosen) => (filter = chosen)} />
       {#if shown.length > 0}
-        <LoopTable loops={shown} gas={result.gas} />
+        <LoopTable loops={shown} amount={result.amount} gas={result.gas} />
       {:else}
         <p class="message">{result.loops.length > 0 ? 'No loops in this group.' : 'No loops found for these inputs.'}</p>
       {/if}

@@ -41,6 +41,8 @@ export interface Loop {
   /** The sum of the next three values. */
   entry_cost: number | null
   token_swap_cost: number | null
+  /** What the token swap turns the loan token into. `null` if it is unknown or there is no swap. */
+  token_swap_to: string | null
   pendle_fee: number | null
   price_impact: number | null
   exit_cost: number | null

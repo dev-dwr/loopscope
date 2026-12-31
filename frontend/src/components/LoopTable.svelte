@@ -1,11 +1,11 @@
 <script lang="ts">
   import type { Gas, Loop } from '../lib/api'
   import { isLowMargin, loopColor } from '../lib/color'
-  import { shownProfit } from '../lib/costs'
+  import { shownProfit, shownReturn } from '../lib/costs'
   import { formatPercent, formatUsd, shortPtName, shortToken } from '../lib/format'
   import LoopDetails from './LoopDetails.svelte'
 
-  let { loops, gas }: { loops: Loop[]; gas: Gas | null } = $props()
+  let { loops, amount, gas }: { loops: Loop[]; amount: number; gas: Gas | null } = $props()
 
   const meanings = {
     green: 'passes the checks',
@@ -25,7 +25,7 @@
     <tr>
       <th scope="col">Loop</th>
       <th scope="col">Profit</th>
-      <th scope="col">Per year</th>
+      <th scope="col">Return</th>
       <th scope="col">Days</th>
       <th scope="col">Drop to liquidation</th>
     </tr>
@@ -49,7 +49,7 @@
           </button>
         </td>
         <td class="profit">{formatUsd(shownProfit(loop))}</td>
-        <td>{formatPercent(loop.profit_per_year)}</td>
+        <td>{formatPercent(shownReturn(loop, amount))}</td>
         <td>{loop.days_left}</td>
         <td>
           {formatPercent(loop.drop_to_liquidation)}{#if isLowMargin(loop.drop_to_liquidation)}<strong

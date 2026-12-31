@@ -169,6 +169,7 @@ fn offer(market_id: &str) -> Offer {
         start_swap_cost: None,
         entry_cost: None,
         entry_parts: None,
+        pendle_input: None,
         payout_value: None,
         exit_value: None,
         debt_at_expiry: None,

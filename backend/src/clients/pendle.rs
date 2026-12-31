@@ -72,6 +72,9 @@ struct RawQuote {
 struct RawRoute {
     outputs: Vec<RawOutput>,
     data: Option<RawRouteData>,
+    /// The contract call. Its shape depends on the kind of swap, so it is read loosely.
+    #[serde(default, rename = "contractParamInfo")]
+    contract: serde_json::Value,
 }
 
 #[derive(Default, Deserialize)]
@@ -100,7 +103,7 @@ struct RawOutput {
 }
 
 /// What I get for a swap.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Quote {
     /// In the smallest unit.
     pub received: u128,
@@ -108,6 +111,8 @@ pub struct Quote {
     pub pendle_fee: Option<f64>,
     /// The cost of the part outside Pendle as a fraction, negative when it costs money.
     pub external_impact: Option<f64>,
+    /// The token that Pendle takes, after the part outside Pendle. `None` if the quote does not say.
+    pub pendle_input: Option<String>,
 }
 
 #[derive(Debug)]
@@ -235,6 +240,7 @@ pub fn parse_quote(json: &str) -> Result<Quote, ApiError> {
         .first()
         .and_then(|output| output.amount.parse().ok())
         .ok_or(ApiError::BadQuote)?;
+    let pendle_input = pendle_input(&route.contract);
     let data = route.data.unwrap_or_default();
     Ok(Quote {
         received,
@@ -242,7 +248,17 @@ pub fn parse_quote(json: &str) -> Result<Quote, ApiError> {
         external_impact: data
             .price_impact
             .and_then(|impact| impact.external_price_impact),
+        pendle_input,
     })
+}
+
+fn pendle_input(contract: &serde_json::Value) -> Option<String> {
+    contract
+        .get("contractCallParams")?
+        .as_array()?
+        .iter()
+        .find_map(|param| param.get("tokenMintSy")?.as_str())
+        .map(normalize_address)
 }
 
 pub async fn load_prices(

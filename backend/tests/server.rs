@@ -65,6 +65,7 @@ fn offer() -> Offer {
         start_swap_cost: None,
         entry_cost: None,
         entry_parts: None,
+        pendle_input: None,
         payout_value: None,
         exit_value: None,
         debt_at_expiry: None,
@@ -93,6 +94,7 @@ fn complete_offer() -> Offer {
             pendle_fee: 4.0,
             price_impact: 0.5,
         }),
+        pendle_input: Some("0xbb".to_string()),
         payout_value: Some(5_079.0),
         exit_value: Some(5_080.0),
         debt_at_expiry: Some(4_005.0),
@@ -112,7 +114,15 @@ fn tokens() -> HashMap<String, Token> {
         symbol: "PT-siUSD-7JAN2027".to_string(),
         decimals: 18,
     };
-    HashMap::from([("0xa0b8".to_string(), usdc), ("0xaa".to_string(), pt)])
+    let usd3 = Token {
+        symbol: "USD3".to_string(),
+        decimals: 6,
+    };
+    HashMap::from([
+        ("0xa0b8".to_string(), usdc),
+        ("0xaa".to_string(), pt),
+        ("0xbb".to_string(), usd3),
+    ])
 }
 
 fn scan(offer: Offer, tokens: HashMap<String, Token>) -> Scan {
@@ -257,6 +267,7 @@ fn complete_loop_has_every_value_as_a_plain_number() {
     assert_eq!(row["entry_cost"], 6.5);
     assert_eq!(row["start_swap_cost"], 0.0);
     assert_eq!(row["token_swap_cost"], 2.0);
+    assert_eq!(row["token_swap_to"], "USD3");
     assert_eq!(row["pendle_fee"], 4.0);
     assert_eq!(row["price_impact"], 0.5);
     assert_eq!(row["exit_cost"], -1.0);
@@ -281,6 +292,25 @@ fn complete_loop_has_every_value_as_a_plain_number() {
     close("profit_at_double_rate", -292.8);
     // 4080 - 4000 * 1.06
     close("profit_at_average_apy", -160.0);
+}
+
+#[test]
+fn token_swap_has_no_name_when_the_token_is_unknown_or_the_loan_token() {
+    // Arrange
+    let inputs = [None, Some("0xunknown"), Some("0xa0b8")];
+
+    for input in inputs {
+        let offer = Offer {
+            pendle_input: input.map(str::to_string),
+            ..complete_offer()
+        };
+
+        // Act
+        let json = to_json(&scan(offer, tokens()));
+
+        // Assert
+        assert_eq!(json["loops"][0]["token_swap_to"], Value::Null, "{input:?}");
+    }
 }
 
 /// 1,000 gwei x 1.43 and 1.07 million gas = 1.43 and 1.07 ETH.
@@ -373,6 +403,7 @@ fn missing_values_are_null_and_names_fall_back() {
             "start_swap_cost": null,
             "entry_cost": null,
             "token_swap_cost": null,
+            "token_swap_to": null,
             "pendle_fee": null,
             "price_impact": null,
             "exit_cost": null,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Gas, Loop } from '../src/lib/api'
-import { costRows, shownProfit } from '../src/lib/costs'
+import { costRows, shownProfit, shownReturn } from '../src/lib/costs'
 
 const gas: Gas = { price_gwei: 1, eth_price: 1500, entry_cost: 2, exit_cost: 1.5 }
 
@@ -17,6 +17,7 @@ const loop: Loop = {
   start_swap_cost: 0,
   entry_cost: 7.5,
   token_swap_cost: 3,
+  token_swap_to: 'reUSD',
   pendle_fee: 4,
   price_impact: 0.5,
   exit_cost: -1,
@@ -60,6 +61,24 @@ describe('shownProfit', () => {
   })
 })
 
+describe('shownReturn', () => {
+  it.each([
+    ['is the profit after gas divided by the amount', {}, 0.0805],
+    ['uses the profit before gas when the gas is unknown', { profit_after_gas: null }, 0.084],
+    ['is negative for a loss', { profit_after_gas: -50 }, -0.05],
+    ['is unknown when the profit is unknown', { profit: null, profit_after_gas: null }, null],
+  ])('%s', (_, change, expected) => {
+    // Arrange
+    const changed = { ...loop, ...change }
+
+    // Act
+    const result = shownReturn(changed, 1000)
+
+    // Assert
+    expect(result).toBe(expected)
+  })
+})
+
 describe('costRows', () => {
   it('lists every cost of a USDT loop, costs as negative numbers', () => {
     // Arrange is the loop above.
@@ -70,7 +89,7 @@ describe('costRows', () => {
     // Assert
     expect(rows.map(({ label, value }) => [label, value])).toEqual([
       ['PT gain until expiry', 152],
-      ['Token swap to enter', -3],
+      ['Swap USDT to reUSD', -3],
       ['Pendle fee', -4],
       ['Price impact', -0.5],
       ['Swap to exit', 1],
@@ -80,6 +99,39 @@ describe('costRows', () => {
       ['Gas to close', -1.5],
       ['Profit after gas', 80.5],
     ])
+  })
+
+  it('does not name the extra swap when its token is unknown', () => {
+    // Arrange
+    const unnamed = { ...loop, token_swap_to: null }
+
+    // Act
+    const rows = costRows(unnamed, gas)
+
+    // Assert
+    expect(rows).toContainEqual({ label: 'Extra token swap', value: -3 })
+  })
+
+  it('has no extra swap when Pendle takes the loan token', () => {
+    // Arrange
+    const direct = { ...loop, token_swap_cost: 0, token_swap_to: null }
+
+    // Act
+    const rows = costRows(direct, gas)
+
+    // Assert
+    expect(labels(rows).slice(0, 3)).toEqual(['PT gain until expiry', 'Pendle fee', 'Price impact'])
+  })
+
+  it('keeps a named swap that costs nothing', () => {
+    // Arrange
+    const free = { ...loop, token_swap_cost: 0 }
+
+    // Act
+    const rows = costRows(free, gas)
+
+    // Assert
+    expect(rows).toContainEqual({ label: 'Swap USDT to reUSD', value: 0 })
   })
 
   it('adds the swaps of my own money for another loan token', () => {

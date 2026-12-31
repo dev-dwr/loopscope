@@ -68,7 +68,7 @@ pub(crate) async fn scan(
     info!("Loading tokens, rates and prices");
     let mut addresses = token_addresses(&markets);
     addresses.insert(USDC.to_string());
-    let tokens = load_tokens(http, addresses).await;
+    let mut tokens = load_tokens(http, addresses).await;
     let prices = load_loan_prices(http, &markets).await;
     let gas = if loan_usd > 0.0 {
         load_gas(http, rpc_url).await
@@ -84,6 +84,7 @@ pub(crate) async fn scan(
     }
     add_swaps(http, &mut selection.offers, &tokens, amount_usd, loan_usd).await;
     let liquidated = hide_liquidated(&mut selection.offers);
+    add_pendle_inputs(http, &selection.offers, &mut tokens).await;
     add_average_rates(http, &mut selection.offers, &tokens).await;
     sort_by_profit(&mut selection.offers, amount_usd);
 
@@ -251,6 +252,7 @@ async fn load_offers(
             start_swap_cost,
             entry_cost: None,
             entry_parts: None,
+            pendle_input: None,
             payout_value: None,
             exit_value: None,
             debt_at_expiry,
@@ -343,10 +345,27 @@ async fn add_swaps(
             .entry_cost
             .zip(entry.external_impact.zip(entry.pendle_fee))
             .map(|(cost, (impact, fee))| entry_parts(cost, swap_usd, impact, fee));
+        offer.pendle_input = entry.pendle_input;
         offer.payout_value = payout_value(offer, &prices, pt_received);
         offer.exit_value = quote_exit(http, tokens, offer, pt_received)
             .await
             .map(|received| received * loan_price);
+    }
+}
+
+/// Loads the tokens that Pendle takes, which are only known from the quotes.
+async fn add_pendle_inputs(
+    http: &reqwest::Client,
+    offers: &[Offer],
+    tokens: &mut HashMap<String, Token>,
+) {
+    let missing: BTreeSet<String> = offers
+        .iter()
+        .filter_map(|offer| offer.pendle_input.clone())
+        .filter(|address| !tokens.contains_key(address))
+        .collect();
+    if !missing.is_empty() {
+        tokens.extend(load_tokens(http, missing).await);
     }
 }
 
@@ -486,6 +505,7 @@ struct Swap {
     received: f64,
     external_impact: Option<f64>,
     pendle_fee: Option<f64>,
+    pendle_input: Option<String>,
 }
 
 /// Quotes a swap from one token to another. The amount of `from` is given as a value and the value of one token.
@@ -503,6 +523,7 @@ async fn quote_swap(
             received: quote.received as f64 / 10f64.powi(to_token.decimals.into()),
             external_impact: quote.external_impact,
             pendle_fee: quote.pendle_fee,
+            pendle_input: quote.pendle_input,
         }),
         Err(error) => {
             warn!(

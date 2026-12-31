@@ -50,6 +50,7 @@ fn offer() -> Offer {
             pendle_fee: 6.0,
             price_impact: 1.0,
         }),
+        pendle_input: None,
         payout_value: Some(5_505.0),
         exit_value: Some(5_500.0),
         debt_at_expiry: Some(4_200.0),

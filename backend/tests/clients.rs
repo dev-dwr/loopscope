@@ -483,6 +483,36 @@ fn quote_has_the_fee_and_the_impact_of_the_token_swap() {
     assert_eq!(quote.external_impact, Some(-0.00056));
 }
 
+/// Shortened from a real response.
+#[test]
+fn quote_names_the_token_that_pendle_takes() {
+    // Arrange
+    let json = r#"{"routes":[{"outputs":[{"amount":"5"}],"contractParamInfo":{"contractCallParams":["0xdead",{"eps":"1"},{"tokenIn":"0xCD","tokenMintSy":"0xAB"}]}}]}"#;
+
+    // Act
+    let quote = pendle::parse_quote(json).unwrap();
+
+    // Assert
+    assert_eq!(quote.pendle_input.as_deref(), Some("0xab"));
+}
+
+#[test]
+fn quote_works_without_the_token_that_pendle_takes() {
+    // Arrange
+    let contracts = ["null", "{}", r#"{"contractCallParams":["0xdead",{}]}"#];
+    let jsons = contracts.map(|c| {
+        format!(r#"{{"routes":[{{"outputs":[{{"amount":"5"}}],"contractParamInfo":{c}}}]}}"#)
+    });
+
+    // Act
+    let quotes = jsons.map(|json| pendle::parse_quote(&json).unwrap());
+
+    // Assert
+    for quote in quotes {
+        assert_eq!(quote.pendle_input, None);
+    }
+}
+
 #[test]
 fn quote_works_without_the_fee_and_the_impact() {
     // Arrange

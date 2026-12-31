@@ -24,7 +24,9 @@
       <div><dt>PT yield (fixed)</dt><dd>{formatPercent(loop.pt_yield)}</dd></div>
       <div><dt>Borrow rate now, with your loan</dt><dd>{formatPercent(loop.apy_after_loan)}</dd></div>
       <div><dt>{averageLabel(loop.average_apy_days)}</dt><dd>{formatPercent(loop.average_apy)}</dd></div>
+      <div><dt>Profit at the average borrow rate</dt><dd>{formatUsd(loop.profit_at_average_apy)}</dd></div>
       <div><dt>You lose money if the borrow rate goes above</dt><dd>{formatPercent(loop.break_even_apy)}</dd></div>
+      <div><dt>Return per year, for comparison</dt><dd>{formatPercent(loop.profit_per_year)}</dd></div>
       <div class="total"><dt>Profit if the borrow rate doubles</dt><dd>{formatUsd(loop.profit_at_double_rate)}</dd></div>
     </dl>
   </section>

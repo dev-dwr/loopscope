@@ -159,6 +159,8 @@ pub struct Offer {
     pub start_swap_cost: Option<f64>,
     pub entry_cost: Option<f64>,
     pub entry_parts: Option<EntryParts>,
+    /// The token that Pendle takes for the PT. If it is not the loan token, I swap into it first.
+    pub pendle_input: Option<String>,
     /// What the payout is worth at the market price, before I swap it.
     pub payout_value: Option<f64>,
     /// What the payout is worth after I swap it into the loan token.

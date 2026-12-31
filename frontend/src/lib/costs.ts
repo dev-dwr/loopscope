@@ -17,6 +17,12 @@ export function shownProfit(loop: Pick<Loop, 'profit' | 'profit_after_gas'>): nu
   return loop.profit_after_gas ?? loop.profit
 }
 
+/** The shown profit as a fraction of my `amount`, until expiry. Not scaled to a year. */
+export function shownReturn(loop: Pick<Loop, 'profit' | 'profit_after_gas'>, amount: number): number | null {
+  const profit = shownProfit(loop)
+  return profit === null ? null : profit / amount
+}
+
 /** Everything between the gain of the PT and the profit. The rows that are not totals add up to it. */
 export function costRows(loop: Loop, gas: Gas | null): CostRow[] {
   return [
@@ -43,11 +49,18 @@ export function costRows(loop: Loop, gas: Gas | null): CostRow[] {
 
 function entryRows(loop: Loop): CostRow[] {
   if (loop.token_swap_cost === null) return [{ label: 'Cost to enter', value: cost(loop.entry_cost) }]
+  // Pendle takes some loan tokens directly, so there is nothing to swap.
+  const noSwap = loop.token_swap_cost === 0 && loop.token_swap_to === null
   return [
-    { label: 'Token swap to enter', value: cost(loop.token_swap_cost) },
+    ...(noSwap ? [] : [{ label: tokenSwapLabel(loop), value: cost(loop.token_swap_cost) }]),
     { label: 'Pendle fee', value: cost(loop.pendle_fee) },
     { label: 'Price impact', value: cost(loop.price_impact) },
   ]
+}
+
+function tokenSwapLabel(loop: Loop): string {
+  if (loop.token_swap_to === null) return 'Extra token swap'
+  return `Swap ${shortToken(loop.loan_token)} to ${loop.token_swap_to}`
 }
 
 function profitRows(loop: Loop, gas: Gas | null): CostRow[] {
