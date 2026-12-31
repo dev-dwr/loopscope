@@ -23,6 +23,11 @@ export function formatUsd(value: number | null): string {
   return value === null ? MISSING : withoutMinusZero(cents.format(value))
 }
 
+/** Whether `formatUsd` shows a minus. A tiny loss is shown as $0.00, so it does not count. */
+export function isNegativeUsd(value: number | null): boolean {
+  return value !== null && formatUsd(value).startsWith('-')
+}
+
 export function formatWholeUsd(value: number): string {
   return withoutMinusZero(dollars.format(value))
 }

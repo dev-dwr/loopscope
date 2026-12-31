@@ -4,6 +4,8 @@
   import Filters from './components/Filters.svelte'
   import { GAS_NOT_INCLUDED } from './lib/costs'
   import { formatAgo, formatGwei, formatWholeUsd } from './lib/format'
+  import Highlights from './components/Highlights.svelte'
+  import LoadingRows from './components/LoadingRows.svelte'
   import LoopTable from './components/LoopTable.svelte'
   import ScanForm from './components/ScanForm.svelte'
 
@@ -37,8 +39,20 @@
   }
 </script>
 
+<header>
+  <div class="bar">
+    <img src="/favicon.svg?v=2" alt="" width="28" height="28" />
+    <h1>Loopscope</h1>
+    {#if result}
+      <p class="status">
+        {#if result.gas}<span>Gas {formatGwei(result.gas.price_gwei)}</span>{/if}
+        <span>Updated {formatAgo(Date.parse(result.scanned_at), now)}</span>
+      </p>
+    {/if}
+  </div>
+</header>
+
 <main>
-  <h1>Loopscope</h1>
   <ScanForm scanning={startedAt !== null} onscan={scan} />
 
   {#if startedAt !== null}
@@ -46,6 +60,7 @@
       <span role="status">Scanning, this takes about a minute</span>
       <span class="seconds">{secondsPassed}s</span>
     </p>
+    <LoadingRows />
   {/if}
   {#if error}
     <p class="message error" role="alert">{error}</p>
@@ -53,10 +68,10 @@
 
   {#if result}
     <section aria-label="Results">
+      <Highlights loops={result.loops} amount={result.amount} />
       <p class="summary">
         <span>{formatWholeUsd(result.amount)} at {result.leverage}x</span>
-        <span>Updated {formatAgo(Date.parse(result.scanned_at), now)}</span>
-        <span>{result.gas ? `Gas ${formatGwei(result.gas.price_gwei)}` : `Profit before gas, ${GAS_NOT_INCLUDED}`}</span>
+        {#if !result.gas}<span>Profit before gas, {GAS_NOT_INCLUDED}</span>{/if}
         <span>
           Hidden: {result.hidden.leverage_too_high} leverage too high, {result.hidden.loan_too_big} loan too big,
           {result.hidden.liquidated} would be liquidated
@@ -74,29 +89,51 @@
 </main>
 
 <style>
+  header {
+    border-bottom: 1px solid var(--line);
+  }
+  .bar,
   main {
     max-width: 54rem;
     margin: 0 auto;
-    padding: 4rem 1.5rem;
+    padding: 0 1.5rem;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    min-height: 4rem;
+  }
+  main {
+    padding-block: 2rem 3rem;
   }
   h1 {
-    margin: 0 0 2rem;
-    font-size: 1.75rem;
-    letter-spacing: -0.02em;
+    margin: 0;
+    font-size: 1.125rem;
+    letter-spacing: -0.01em;
+  }
+  .status {
+    display: flex;
+    gap: 0.125rem 1.5rem;
+    margin: 0 0 0 auto;
+    color: var(--muted);
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
   }
   section {
-    margin-top: 3rem;
+    margin-top: 1rem;
   }
   .summary {
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem 1.5rem;
-    margin: 0 0 1.25rem;
+    margin: 1.25rem 0;
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: 0.875rem;
   }
   .message {
-    margin: 2rem 0;
+    margin: 1.5rem 0 1rem;
   }
   .seconds {
     margin-left: 0.5rem;
@@ -107,16 +144,24 @@
     color: var(--red);
   }
   .note {
-    margin: 2rem 0 0;
+    margin: 1.5rem 0 0;
     color: var(--muted);
     font-size: 0.875rem;
   }
-  section :global(table) {
-    margin-top: 1.25rem;
-  }
   @media (max-width: 600px) {
+    .bar,
     main {
-      padding: 2rem 0.75rem;
+      padding-inline: 0.75rem;
+    }
+    main {
+      padding-block: 1rem 2rem;
+    }
+    .status {
+      flex-direction: column;
+      font-size: 0.75rem;
+    }
+    section {
+      margin-top: 0.75rem;
     }
   }
 </style>

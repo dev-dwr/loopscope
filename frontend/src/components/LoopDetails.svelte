@@ -1,7 +1,7 @@
 <script lang="ts">
   import { morphoLink, type Gas, type Loop } from '../lib/api'
   import { costRows } from '../lib/costs'
-  import { averageLabel, formatDate, formatPercent, formatUsd } from '../lib/format'
+  import { averageLabel, formatDate, formatPercent, formatUsd, isNegativeUsd } from '../lib/format'
 
   let { loop, gas }: { loop: Loop; gas: Gas | null } = $props()
 </script>
@@ -13,7 +13,7 @@
       {#each costRows(loop, gas) as { label, value, note, total } (label)}
         <div class={{ total }}>
           <dt>{label}{#if note}<small>{note}</small>{/if}</dt>
-          <dd>{formatUsd(value)}</dd>
+          <dd class={{ negative: total && isNegativeUsd(value) }}>{formatUsd(value)}</dd>
         </div>
       {/each}
     </dl>
@@ -24,10 +24,10 @@
       <div><dt>PT yield (fixed)</dt><dd>{formatPercent(loop.pt_yield)}</dd></div>
       <div><dt>Borrow rate now, with your loan</dt><dd>{formatPercent(loop.apy_after_loan)}</dd></div>
       <div><dt>{averageLabel(loop.average_apy_days)}</dt><dd>{formatPercent(loop.average_apy)}</dd></div>
-      <div><dt>Profit at the average borrow rate</dt><dd>{formatUsd(loop.profit_at_average_apy)}</dd></div>
+      <div><dt>Profit at the average borrow rate</dt><dd class={{ negative: isNegativeUsd(loop.profit_at_average_apy) }}>{formatUsd(loop.profit_at_average_apy)}</dd></div>
       <div><dt>You lose money if the borrow rate goes above</dt><dd>{formatPercent(loop.break_even_apy)}</dd></div>
       <div><dt>Return per year, for comparison</dt><dd>{formatPercent(loop.profit_per_year)}</dd></div>
-      <div class="total"><dt>Profit if the borrow rate doubles</dt><dd>{formatUsd(loop.profit_at_double_rate)}</dd></div>
+      <div class="total"><dt>Profit if the borrow rate doubles</dt><dd class={{ negative: isNegativeUsd(loop.profit_at_double_rate) }}>{formatUsd(loop.profit_at_double_rate)}</dd></div>
     </dl>
   </section>
   <footer>
@@ -40,8 +40,23 @@
   .details {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 2rem 3.5rem;
-    padding: 0.75rem 1.5rem 2rem;
+    gap: 1rem;
+    padding: 0.25rem 1.25rem 1.25rem;
+    font-size: 0.9375rem;
+    animation: open 180ms ease-out;
+  }
+  @keyframes open {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+  section {
+    min-width: 0;
+    padding: 1.125rem 1.25rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--background);
   }
   h3 {
     margin: 0 0 0.75rem;
@@ -63,7 +78,11 @@
   dd {
     margin: 0;
     font-variant-numeric: tabular-nums;
+    text-align: right;
     white-space: nowrap;
+  }
+  .negative {
+    color: var(--red);
   }
   .total {
     margin-top: 0.35rem;
@@ -91,10 +110,18 @@
   a {
     color: var(--accent);
   }
+  @media (prefers-reduced-motion: reduce) {
+    .details {
+      animation: none;
+    }
+  }
   @media (max-width: 600px) {
     .details {
       grid-template-columns: 1fr;
-      padding: 0.5rem 0.5rem 1.5rem;
+      padding: 0.25rem 0.75rem 1rem 0.875rem;
+    }
+    section {
+      padding: 1rem;
     }
   }
 </style>

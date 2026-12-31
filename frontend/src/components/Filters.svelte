@@ -40,22 +40,25 @@
     display: inline-flex;
     align-items: center;
     gap: 0.45rem;
-    min-height: 2.5rem;
-    padding: 0 0.9rem;
+    min-height: 2.25rem;
+    padding: 0 0.875rem;
     border: 1px solid var(--line);
-    border-radius: 0.5rem;
+    border-radius: 999px;
     background: var(--surface);
     color: var(--text);
     font: inherit;
-    font-size: 0.9375rem;
+    font-size: 0.875rem;
     cursor: pointer;
+    transition:
+      background-color 150ms ease,
+      border-color 150ms ease;
   }
   button:hover {
-    border-color: var(--control);
+    background: var(--surface-hover);
   }
   button[aria-pressed='true'] {
     border-color: var(--accent);
-    box-shadow: inset 0 0 0 1px var(--accent);
+    color: var(--accent);
   }
   .count {
     color: var(--muted);
@@ -64,6 +67,11 @@
   p {
     margin: 0.75rem 0 0;
     color: var(--muted);
-    font-size: 0.9375rem;
+    font-size: 0.875rem;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    button {
+      transition: none;
+    }
   }
 </style>
