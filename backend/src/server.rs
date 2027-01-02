@@ -1,6 +1,8 @@
 //! The web server: returns the scan as JSON. Recent results come from the cache.
+//! It can also serve the built page.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::extract::{Query, State};
@@ -12,6 +14,7 @@ use chrono::{DateTime, SubsecRound, Utc};
 use serde::Serialize;
 use serde_json::json;
 use tokio::net::TcpListener;
+use tower_http::services::ServeDir;
 use tracing::{error, info};
 
 use crate::cache::ScanCache;
@@ -20,7 +23,7 @@ use crate::clients::ApiError;
 use crate::domain::{Offer, check_inputs, days_left, exact_days_left, parse_number};
 use crate::scanner::{Scan, scan};
 
-const ADDRESS: &str = "127.0.0.1:3000";
+pub const DEFAULT_ADDRESS: &str = "127.0.0.1:3000";
 
 #[derive(Clone)]
 struct AppState {
@@ -30,22 +33,35 @@ struct AppState {
 }
 
 /// Runs until the program is stopped.
-pub async fn serve(http: reqwest::Client, rpc_url: String) -> std::io::Result<()> {
-    let listener = TcpListener::bind(ADDRESS).await?;
-    info!("Listening on http://{ADDRESS}");
-    axum::serve(listener, router(http, rpc_url)).await
+pub async fn serve(
+    address: &str,
+    http: reqwest::Client,
+    rpc_url: String,
+    static_dir: Option<PathBuf>,
+) -> std::io::Result<()> {
+    let listener = TcpListener::bind(address).await?;
+    info!("Listening on http://{}", listener.local_addr()?);
+    axum::serve(listener, router(http, rpc_url, static_dir)).await
 }
 
-pub fn router(http: reqwest::Client, rpc_url: String) -> Router {
+/// Serves the files in `static_dir` next to the API, if it is given.
+pub fn router(http: reqwest::Client, rpc_url: String, static_dir: Option<PathBuf>) -> Router {
     let state = AppState {
         http,
         rpc_url,
         cache: ScanCache::new(),
     };
-    Router::new()
-        .route("/api/health", get(|| async { "ok" }))
-        .route("/api/loops", get(loops))
-        .with_state(state)
+    let api = Router::new()
+        .route("/health", get(|| async { "ok" }))
+        .route("/loops", get(loops))
+        // Without this, unknown API addresses would go to the static files.
+        .fallback(|| async { StatusCode::NOT_FOUND })
+        .with_state(state);
+    let app = Router::new().nest("/api", api);
+    match static_dir {
+        Some(dir) => app.fallback_service(ServeDir::new(dir)),
+        None => app,
+    }
 }
 
 async fn loops(

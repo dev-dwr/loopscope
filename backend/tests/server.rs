@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
@@ -18,11 +19,25 @@ use tower::ServiceExt;
 const MARKET_ID: &str = "0x0c93c623fd2a78a20c93c623fd2a78a20c93c623fd2a78a20c93c623fd2a78a2";
 
 async fn get(uri: &str) -> Response {
+    get_from(uri, None).await
+}
+
+/// The server also serves the files in `tests/fixtures/static`.
+async fn get_with_static_dir(uri: &str) -> Response {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/static");
+    get_from(uri, Some(PathBuf::from(dir))).await
+}
+
+async fn get_from(uri: &str, static_dir: Option<PathBuf>) -> Response {
     let request = Request::get(uri).body(Body::empty()).unwrap();
-    router(http_client().unwrap(), rpc::DEFAULT_URL.to_string())
-        .oneshot(request)
-        .await
-        .unwrap()
+    router(
+        http_client().unwrap(),
+        rpc::DEFAULT_URL.to_string(),
+        static_dir,
+    )
+    .oneshot(request)
+    .await
+    .unwrap()
 }
 
 async fn body(response: Response) -> String {
@@ -154,6 +169,41 @@ async fn health_returns_ok() {
     // Assert
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(body(response).await, "ok");
+}
+
+#[tokio::test]
+async fn static_dir_serves_the_page_next_to_the_api() {
+    // Act
+    let page = get_with_static_dir("/").await;
+    let health = get_with_static_dir("/api/health").await;
+
+    // Assert
+    assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(page.headers()["content-type"], "text/html");
+    assert!(body(page).await.contains("test page"));
+    assert_eq!(health.status(), StatusCode::OK);
+    assert_eq!(body(health).await, "ok");
+}
+
+#[tokio::test]
+async fn unknown_addresses_return_404() {
+    for uri in ["/api", "/api/", "/api/unknown", "/api/loops/1", "/unknown"] {
+        // Act
+        let response = get_with_static_dir(uri).await;
+
+        // Assert
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
+        assert!(!body(response).await.contains("test page"), "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn without_static_dir_there_is_no_page() {
+    // Act
+    let response = get("/").await;
+
+    // Assert
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

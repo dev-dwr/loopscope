@@ -1,0 +1,9 @@
+services:
+  loopscope:
+    build: .
+    init: true
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      # Optional. Without it, the server uses its default Ethereum node.
+      ETH_RPC_URL: ${ETH_RPC_URL:-}
