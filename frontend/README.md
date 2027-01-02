@@ -119,7 +119,10 @@ open row, and a scan goes on while you look at the other tab.
 
 ## Concepts
 
-The formulas are in the [main README](../README.md#how-the-profit-is-calculated).
+The formulas are in the main README, for [PT loops](../README.md#how-the-profit-is-calculated) and for
+[yield loops](../README.md#yield-loops).
+
+The two tabs have different color rules. Green on one tab does not mean the same as green on the other.
 
 - **Status on the PT tab:** the code uses color names, the page uses words.
   - **Passes** (`green`): no loss if the borrow rate doubles, and a drop to liquidation of 5% or more.

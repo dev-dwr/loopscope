@@ -1,8 +1,9 @@
 # Loopscope backend
 
-A small Rust web server. You send an amount and a leverage. It loads public data from Morpho, Pendle and an
-Ethereum node, finds the Pendle PTs you can use as collateral on Morpho, and returns the costs, profit and
-risk of each loop as JSON. It has no database and never signs or sends a transaction.
+A small Rust web server. It loads public data from Morpho, Pendle and Ethereum nodes, and returns the costs,
+profit and risk of each loop as JSON. `/api/loops` finds Pendle PTs that you can use as collateral on Morpho.
+`/api/yield-loops` does the same for a fixed list of yield-bearing stablecoins. It has no database and never
+signs or sends a transaction.
 
 ## Modules
 
@@ -21,6 +22,16 @@ flowchart TD
     matcher --> domain
     clients --> domain
     domain --> calc
+    browser -->|/api/yield-loops| yield_server
+    server -->|adds its route, shares the lock| yield_server
+    yield_server --> yield_cache
+    yield_server --> loan_value
+    yield_server -->|passes the scan to the cache| yield_loops
+    yield_cache -->|uses the same lock| cache
+    yield_loops --> yield_tokens
+    yield_loops --> yields
+    yield_loops --> clients
+    yield_loops -->|scan_markets| scanner
     clients --> apis([Morpho, Pendle, Ethereum node])
 ```
 
@@ -35,7 +46,8 @@ HTTP client.
 2. **Cache.** `cache.rs` looks for a result with the same amount and leverage. Results are kept for 5 minutes.
    If the same scan is already running, the request waits for it and shares its result.
 3. **Lock.** Without a result, the request waits for the "one scan at a time" lock. Scans with other inputs
-   wait here too. Cached results skip the lock.
+   and yield scans wait here too. Then it may wait for a new minute, see
+   [The shared lock](#the-shared-lock). Cached results skip both.
 4. **Market lists.** `scanner.rs` loads the Morpho and Pendle lists in parallel. The pages of the Pendle list
    load one after another.
 5. **Match.** `matcher.rs` joins the lists by PT address and keeps markets with more than one day left.
@@ -55,6 +67,49 @@ HTTP client.
     at a time.
 11. **Answer.** Sorts by profit, saves the scan in the cache, and `server.rs` turns it into JSON.
 
+## Yield loops, step by step
+
+`GET /api/yield-loops?amount=1000&leverage=5&days=90`
+
+1. **Check.** `yield_server.rs` reads the three inputs. The days must be a whole number from 1 to 365. Bad
+   input returns 400.
+2. **Cache and lock.** `yield_cache.rs` has its own results, also kept for 5 minutes. The days are part of the
+   key. It shares the lock with the PT scans.
+3. **Market list and blocks.** `yield_loops.rs` loads the Morpho markets, then the newest block, then the
+   blocks from about 7, 30 and 90 days ago.
+4. **Yields.** For each token in `yield_tokens.rs`, it reads the value at these four blocks, one call at a
+   time, because the free node refuses too many at once. `yields.rs` turns the growth into yearly yields,
+   using the real time between the blocks.
+5. **Markets of the token.** Loaded 5 at a time. Markets with less than $10,000 to borrow, or where this is
+   unknown, are left out. They are not in the `hidden` counts. The others get their average borrow rates of 7,
+   30 and 90 days from Morpho.
+6. **Describe as a PT.** Each market becomes a `MatchedMarket`, see below. Its yield is the lower one of 7 and
+   30 days.
+7. **Scan.** `scan_markets` in `scanner.rs` does steps 6 to 10 of `/api/loops`.
+8. **Answer.** `loan_value.rs` compares each loop with just holding the token. `yield_server.rs` sorts by
+   `loan_adds` and returns the JSON.
+
+### Why a stablecoin is a `MatchedMarket`
+
+The scanner only knows PTs. So `as_matched_market` describes the stablecoin as a PT that pays out itself:
+
+- The expiry is now plus the entered days.
+- The payout token is the token itself.
+- The payout rate is `1 / growth`, with `growth = (1 + yield)^(days / 365)`. So one token today pays out
+  `growth` tokens at the end.
+
+This way both tabs use the same code for quotes, costs, profit and liquidation. That is why names like
+`pt_gain` also appear in the code for yield loops.
+
+### The shared lock
+
+Pendle's limit starts again with every full minute, and one scan can need almost all of it. So `ScanLock` in
+`cache.rs` does two things, for both kinds of scans together:
+
+- Only one scan runs at a time.
+- If the last scan ended in the current minute, the next one waits for the new minute, plus 1 second in case
+  Pendle's clock is behind. Failed and cancelled scans count too.
+
 ## Files
 
 | File | Job |
@@ -62,7 +117,7 @@ HTTP client.
 | `src/main.rs` | Reads the environment variables, sets up logs, starts the server |
 | `src/lib.rs` | Lists the modules |
 | `src/server.rs` | Routes, input errors, the JSON types, and the built page if `STATIC_DIR` is set |
-| `src/cache.rs` | Keeps results, runs one scan at a time |
+| `src/cache.rs` | Keeps PT results, and has the lock for all scans |
 | `src/scanner.rs` | Runs the whole scan in order |
 | `src/matcher.rs` | Joins, filters and sorts. No network. |
 | `src/domain.rs` | Our own types, and the numbers of an `Offer` such as its profit |
@@ -77,8 +132,17 @@ HTTP client.
 | `src/calc/position.rs` | Loan size, LTV, drop to liquidation |
 | `src/calc/profit.rs` | Debt at expiry, profit, end swap |
 | `src/calc/stress.rs` | Break-even borrow rate |
+| `src/yield_server.rs` | The route, the input check for the days, and the JSON types of `/api/yield-loops` |
+| `src/yield_cache.rs` | Keeps yield results, uses the lock from `cache.rs` |
+| `src/yield_loops.rs` | Loads yields and markets, describes them as PTs, and calls the scanner |
+| `src/yield_tokens.rs` | The fixed list of tokens |
+| `src/yields.rs` | Yield from growth, and the gap to the borrow rate. No network. |
+| `src/loan_value.rs` | Just holding, loan adds, half the yield, and days to beat holding. No network. |
+| `src/clients/archive.rs` | Ethereum node with old blocks: blocks and token values |
+| `src/clients/morpho_averages.rs` | Morpho: average borrow rates of 7, 30 and 90 days |
 
 `main.rs` reads `ETH_RPC_URL`, `LISTEN_ADDR` (default `127.0.0.1:3000`), `STATIC_DIR` and `RUST_LOG`.
+`yield_server.rs` reads `ARCHIVE_RPC_URL`.
 
 ## Concepts
 
@@ -125,6 +189,9 @@ The formulas are in the [main README](../README.md#how-the-profit-is-calculated)
 | The gas price or the ETH price | Warning. `gas` is `null`. |
 | One request for Pendle prices (up to 20 tokens) | Warning. Only values that need those prices are `null`. |
 | The USDC swap into a loan token | Warning. No loop with that loan token has a profit. |
+| Yield loops: the Morpho list or the newest block | Scan stops, 502. Not cached. |
+| Yield loops: an old block, a token value or the average rates | Warning. Only the yields, rates and gaps that need it are `null`. Without the yield of 7 or 30 days, the loop has no profit. |
+| Yield loops: the state, loan token or price of a market, while checking how much it can lend | Warning. The market is left out. |
 
 Nothing is retried. Warnings go only to the log (stderr), not to the JSON.
 
@@ -132,7 +199,8 @@ Nothing is retried. Warnings go only to the log (stderr), not to the JSON.
 
 Tests are in `tests/`, one file per topic, with sample API answers in `tests/fixtures/`. Each test has the
 parts Arrange, Act, Assert. Arrange is left out if there is nothing to prepare. HTTP tests use a small local
-server. `scanner.rs` itself has no tests, so check a change there with a real scan.
+server. `scanner.rs` and the loading in `yield_loops.rs` have no tests, so check a change there with a real
+scan.
 
 ```sh
 cargo test                # all tests
@@ -156,3 +224,16 @@ cargo test --test costs   # only tests/costs.rs
 1. For another borrow rate, copy `profit_at_double_rate` in `domain.rs`. It uses `profit_at_rate`. For
    anything else, put the math in `calc/stress.rs`.
 2. Test it in `tests/costs.rs`, then add the column from step 3 above.
+
+**How to add a token**
+1. Check on-chain that the address has the right `symbol()`.
+2. If the contract has `convertToAssets`, use the token's own address and `CONVERT_TO_ASSETS`. The base asset
+   is the symbol of the token in `asset()`.
+3. If not, use the oracle of one of its Morpho markets and `ORACLE_PRICE`. Check what the oracle counts in,
+   and that it already existed 90 days ago.
+4. Check how long it takes to get out without a swap, on-chain and in the issuer's docs. End `exit_wait` with
+   `(checked YYYY-MM-DD)`. A test needs this.
+5. Add it to `YIELD_TOKENS` in `yield_tokens.rs`, with the base asset as a comment and all addresses in lower
+   case. Also change the array length.
+6. If it uses an oracle, also change the test `only_reusd_is_read_from_an_oracle`.
+7. Run `cargo test` and a real scan, then add the token to the list in the main README.
