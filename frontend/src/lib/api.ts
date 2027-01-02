@@ -64,10 +64,14 @@ export interface Loop {
 
 const UNREACHABLE = "Can't reach the server. Check that the backend is running."
 
+export function loadLoops(amount: number, leverage: number): Promise<ScanResult> {
+  return load('/api/loops', { amount, leverage })
+}
+
 /** Throws an `Error` with a message that can be shown to the user. */
-export async function loadLoops(amount: number, leverage: number): Promise<ScanResult> {
-  const query = new URLSearchParams({ amount: String(amount), leverage: String(leverage) })
-  const response = await fetch(`/api/loops?${query}`).catch(() => null)
+export async function load<Result>(path: string, inputs: Record<string, number>): Promise<Result> {
+  const query = new URLSearchParams(Object.entries(inputs).map(([name, value]) => [name, String(value)]))
+  const response = await fetch(`${path}?${query}`).catch(() => null)
   // Without a backend, the proxy answers with something that is not JSON.
   const body = await response?.json().catch(() => null)
   if (!response || !body) throw new Error(UNREACHABLE)

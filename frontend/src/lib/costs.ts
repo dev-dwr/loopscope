@@ -67,7 +67,7 @@ function tokenSwapLabel(loop: Loop): string {
   return `Swap ${shortToken(loop.loan_token)} to ${loop.token_swap_to}`
 }
 
-function profitRows(loop: Loop, gas: Gas | null, leverage: number): CostRow[] {
+export function profitRows(loop: Pick<Loop, 'profit' | 'profit_after_gas'>, gas: Gas | null, leverage: number): CostRow[] {
   if (!gas) return [{ label: 'Profit', value: loop.profit, note: missingGasNote(leverage), total: true }]
   return [
     { label: 'Profit before gas', value: loop.profit, total: true },
@@ -77,6 +77,6 @@ function profitRows(loop: Loop, gas: Gas | null, leverage: number): CostRow[] {
   ]
 }
 
-function cost(value: number | null): number | null {
+export function cost(value: number | null): number | null {
   return value === null ? null : 0 - value
 }

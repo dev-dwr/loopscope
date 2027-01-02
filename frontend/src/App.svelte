@@ -8,7 +8,10 @@
   import LoadingRows from './components/LoadingRows.svelte'
   import LoopTable from './components/LoopTable.svelte'
   import ScanForm from './components/ScanForm.svelte'
+  import Tabs, { type Tab } from './components/Tabs.svelte'
+  import YieldTab from './components/YieldTab.svelte'
 
+  let tab = $state<Tab>('pt')
   let result = $state.raw<ScanResult | null>(null)
   let error = $state('')
   let startedAt = $state<number | null>(null)
@@ -43,7 +46,7 @@
   <div class="bar">
     <img src="/favicon.svg?v=2" alt="" width="28" height="28" />
     <h1>Loopscope</h1>
-    {#if result}
+    {#if result && tab === 'pt'}
       <p class="status">
         {#if result.gas}<span>Gas {formatGwei(result.gas.price_gwei)}</span>{/if}
         <span>Updated {formatAgo(Date.parse(result.scanned_at), now)}</span>
@@ -52,40 +55,48 @@
   </div>
 </header>
 
+<Tabs selected={tab} onselect={(chosen) => (tab = chosen)} />
+
 <main>
-  <ScanForm scanning={startedAt !== null} onscan={scan} />
+  <!-- Both tabs stay on the page, so each keeps its inputs and its result. -->
+  <div id="pt-panel" role="tabpanel" aria-labelledby="pt-tab" hidden={tab !== 'pt'}>
+    <ScanForm scanning={startedAt !== null} onscan={scan} />
 
-  {#if startedAt !== null}
-    <p class="message">
-      <span role="status">Scanning, this takes about a minute</span>
-      <span class="seconds">{secondsPassed}s</span>
-    </p>
-    <LoadingRows />
-  {/if}
-  {#if error}
-    <p class="message error" role="alert">{error}</p>
-  {/if}
-
-  {#if result}
-    <section aria-label="Results">
-      <Highlights loops={result.loops} amount={result.amount} />
-      <p class="summary">
-        <span>{formatWholeUsd(result.amount)} at {result.leverage}x</span>
-        {#if !result.gas}<span>{result.leverage === 1 ? '' : 'Profit before gas, '}{missingGasNote(result.leverage)}</span>{/if}
-        <span>
-          Hidden: {result.hidden.leverage_too_high} leverage too high, {result.hidden.loan_too_big} loan too big,
-          {result.hidden.liquidated} would be liquidated
-        </span>
+    {#if startedAt !== null}
+      <p class="message">
+        <span role="status">Scanning, this takes about a minute</span>
+        <span class="seconds">{secondsPassed}s</span>
       </p>
-      <Filters loops={result.loops} selected={filter} onselect={(chosen) => (filter = chosen)} />
-      {#if shown.length > 0}
-        <LoopTable loops={shown} amount={result.amount} leverage={result.leverage} gas={result.gas} />
-      {:else}
-        <p class="message">{result.loops.length > 0 ? 'No loops in this group.' : 'No loops found for these inputs.'}</p>
-      {/if}
-    </section>
-  {/if}
-  <p class="note">Uses today's rates, prices and gas.</p>
+      <LoadingRows />
+    {/if}
+    {#if error}
+      <p class="message error" role="alert">{error}</p>
+    {/if}
+
+    {#if result}
+      <section aria-label="Results">
+        <Highlights loops={result.loops} amount={result.amount} />
+        <p class="summary">
+          <span>{formatWholeUsd(result.amount)} at {result.leverage}x</span>
+          {#if !result.gas}<span>{result.leverage === 1 ? '' : 'Profit before gas, '}{missingGasNote(result.leverage)}</span>{/if}
+          <span>
+            Hidden: {result.hidden.leverage_too_high} leverage too high, {result.hidden.loan_too_big} loan too big,
+            {result.hidden.liquidated} would be liquidated
+          </span>
+        </p>
+        <Filters loops={result.loops} selected={filter} onselect={(chosen) => (filter = chosen)} />
+        {#if shown.length > 0}
+          <LoopTable loops={shown} amount={result.amount} leverage={result.leverage} gas={result.gas} />
+        {:else}
+          <p class="message">{result.loops.length > 0 ? 'No loops in this group.' : 'No loops found for these inputs.'}</p>
+        {/if}
+      </section>
+    {/if}
+    <p class="note">Uses today's rates, prices and gas.</p>
+  </div>
+  <div id="yield-panel" role="tabpanel" aria-labelledby="yield-tab" hidden={tab !== 'yield'}>
+    <YieldTab />
+  </div>
 </main>
 
 <style>
