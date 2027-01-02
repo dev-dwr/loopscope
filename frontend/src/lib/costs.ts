@@ -1,7 +1,6 @@
 import type { Gas, Loop } from './api'
 import { shortToken } from './format'
 
-export const GAS_NOT_INCLUDED = 'gas not included'
 
 export interface CostRow {
   label: string
@@ -10,6 +9,11 @@ export interface CostRow {
   note?: string
   /** A sum of the rows above it. */
   total?: boolean
+}
+
+/** Why there is no gas. At 1x the server does not load it. */
+export function missingGasNote(leverage: number): string {
+  return leverage === 1 ? 'No loan at 1x, so there is no loop and no gas estimate' : 'gas not included'
 }
 
 /** The profit after gas, or before gas if the gas is unknown. */
@@ -24,7 +28,7 @@ export function shownReturn(loop: Pick<Loop, 'profit' | 'profit_after_gas'>, amo
 }
 
 /** Everything between the gain of the PT and the profit. The rows that are not totals add up to it. */
-export function costRows(loop: Loop, gas: Gas | null): CostRow[] {
+export function costRows(loop: Loop, gas: Gas | null, leverage: number): CostRow[] {
   return [
     { label: 'PT gain until expiry', value: loop.pt_gain },
     // 0 means that the loan token is USDC or USDT, so there is nothing to swap.
@@ -43,7 +47,7 @@ export function costRows(loop: Loop, gas: Gas | null): CostRow[] {
             note: 'estimate, same % as the first swap',
           },
         ]),
-    ...profitRows(loop, gas),
+    ...profitRows(loop, gas, leverage),
   ]
 }
 
@@ -63,8 +67,8 @@ function tokenSwapLabel(loop: Loop): string {
   return `Swap ${shortToken(loop.loan_token)} to ${loop.token_swap_to}`
 }
 
-function profitRows(loop: Loop, gas: Gas | null): CostRow[] {
-  if (!gas) return [{ label: 'Profit', value: loop.profit, note: GAS_NOT_INCLUDED, total: true }]
+function profitRows(loop: Loop, gas: Gas | null, leverage: number): CostRow[] {
+  if (!gas) return [{ label: 'Profit', value: loop.profit, note: missingGasNote(leverage), total: true }]
   return [
     { label: 'Profit before gas', value: loop.profit, total: true },
     { label: 'Gas to open', value: cost(gas.entry_cost) },

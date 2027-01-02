@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Gas, Loop } from '../src/lib/api'
-import { costRows, shownProfit, shownReturn } from '../src/lib/costs'
+import { costRows, missingGasNote, shownProfit, shownReturn } from '../src/lib/costs'
 
 const gas: Gas = { price_gwei: 1, eth_price: 1500, entry_cost: 2, exit_cost: 1.5 }
 
@@ -79,12 +79,27 @@ describe('shownReturn', () => {
   })
 })
 
+describe('missingGasNote', () => {
+  it.each([
+    [1, 'No loan at 1x, so there is no loop and no gas estimate'],
+    [5, 'gas not included'],
+  ])('at %ix is "%s"', (leverage, expected) => {
+    // Arrange is the row itself.
+
+    // Act
+    const note = missingGasNote(leverage)
+
+    // Assert
+    expect(note).toBe(expected)
+  })
+})
+
 describe('costRows', () => {
   it('lists every cost of a USDT loop, costs as negative numbers', () => {
     // Arrange is the loop above.
 
     // Act
-    const rows = costRows(loop, gas)
+    const rows = costRows(loop, gas, 5)
 
     // Assert
     expect(rows.map(({ label, value }) => [label, value])).toEqual([
@@ -106,7 +121,7 @@ describe('costRows', () => {
     const unnamed = { ...loop, token_swap_to: null }
 
     // Act
-    const rows = costRows(unnamed, gas)
+    const rows = costRows(unnamed, gas, 5)
 
     // Assert
     expect(rows).toContainEqual({ label: 'Extra token swap', value: -3 })
@@ -117,7 +132,7 @@ describe('costRows', () => {
     const direct = { ...loop, token_swap_cost: 0, token_swap_to: null }
 
     // Act
-    const rows = costRows(direct, gas)
+    const rows = costRows(direct, gas, 5)
 
     // Assert
     expect(labels(rows).slice(0, 3)).toEqual(['PT gain until expiry', 'Pendle fee', 'Price impact'])
@@ -128,7 +143,7 @@ describe('costRows', () => {
     const free = { ...loop, token_swap_cost: 0 }
 
     // Act
-    const rows = costRows(free, gas)
+    const rows = costRows(free, gas, 5)
 
     // Assert
     expect(rows).toContainEqual({ label: 'Swap USDT to reUSD', value: 0 })
@@ -139,7 +154,7 @@ describe('costRows', () => {
     const apx = { ...loop, ...ownSwaps }
 
     // Act
-    const rows = costRows(apx, gas)
+    const rows = costRows(apx, gas, 5)
 
     // Assert
     expect(rows).toContainEqual({ label: 'Swap your USDC to apxUSD', value: -10 })
@@ -154,7 +169,7 @@ describe('costRows', () => {
     // Arrange is the row itself.
 
     // Act
-    const rows = costRows(any, gas)
+    const rows = costRows(any, gas, 5)
 
     // Assert
     const sum = rows.filter((row) => !row.total).reduce((total, row) => total + row.value!, 0)
@@ -165,7 +180,7 @@ describe('costRows', () => {
     // Arrange is the loop above.
 
     // Act
-    const rows = costRows(loop, gas)
+    const rows = costRows(loop, gas, 5)
 
     // Assert
     expect(rows.find((row) => row.label === 'Gas to close')?.note).toBe("estimate, at today's gas price")
@@ -176,7 +191,7 @@ describe('costRows', () => {
     const noGas = { ...loop, profit_after_gas: null }
 
     // Act
-    const rows = costRows(noGas, null)
+    const rows = costRows(noGas, null, 5)
 
     // Assert
     expect(rows.at(-1)).toEqual({ label: 'Profit', value: 84, note: 'gas not included', total: true })
@@ -188,7 +203,7 @@ describe('costRows', () => {
     const noParts = { ...loop, token_swap_cost: null, pendle_fee: null, price_impact: null }
 
     // Act
-    const rows = costRows(noParts, gas)
+    const rows = costRows(noParts, gas, 5)
 
     // Assert
     expect(rows).toContainEqual({ label: 'Cost to enter', value: -7.5 })
@@ -200,7 +215,7 @@ describe('costRows', () => {
     const unknown = { ...loop, exit_cost: null }
 
     // Act
-    const rows = costRows(unknown, gas)
+    const rows = costRows(unknown, gas, 5)
 
     // Assert
     expect(rows).toContainEqual({ label: 'Swap to exit', value: null })

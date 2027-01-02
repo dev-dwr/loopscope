@@ -4,6 +4,7 @@ import {
   formatAgo,
   formatDate,
   formatGwei,
+  formatLimit,
   formatPercent,
   formatUsd,
   formatWholeUsd,
@@ -43,6 +44,13 @@ describe('formatPercent', () => {
     ['shows a negative value', -0.05, '-5.0%'],
     ['shows zero as a value, not as missing', 0, '0.0%'],
     ['shows "-" when missing', null, '-'],
+  ])
+})
+
+describe('formatLimit', () => {
+  testEach(formatLimit, [
+    ['shows a whole percent without decimals', 0.05, '5%'],
+    ['keeps one decimal if there is one', 0.075, '7.5%'],
   ])
 })
 

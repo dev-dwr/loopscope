@@ -3,14 +3,14 @@
   import { costRows } from '../lib/costs'
   import { averageLabel, formatDate, formatPercent, formatUsd, isNegativeUsd } from '../lib/format'
 
-  let { loop, gas }: { loop: Loop; gas: Gas | null } = $props()
+  let { loop, gas, leverage }: { loop: Loop; gas: Gas | null; leverage: number } = $props()
 </script>
 
 <div class="details">
   <section>
     <h3>Where the profit comes from</h3>
     <dl>
-      {#each costRows(loop, gas) as { label, value, note, total } (label)}
+      {#each costRows(loop, gas, leverage) as { label, value, note, total } (label)}
         <div class={{ total }}>
           <dt>{label}{#if note}<small>{note}</small>{/if}</dt>
           <dd class={{ negative: total && isNegativeUsd(value) }}>{formatUsd(value)}</dd>

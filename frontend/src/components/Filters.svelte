@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Loop } from '../lib/api'
-  import { filterLoops, type Filter } from '../lib/color'
+  import { filterLoops, MIN_MARGIN, type Filter } from '../lib/color'
+  import { formatLimit } from '../lib/format'
 
   interface Props {
     loops: Loop[]
@@ -9,12 +10,13 @@
   }
   let { loops, selected, onselect }: Props = $props()
 
+  const limit = formatLimit(MIN_MARGIN)
   const filters: { id: Filter; label: string; meaning: string }[] = [
     { id: 'all', label: 'All', meaning: '' },
-    { id: 'green', label: 'Passes', meaning: 'Passes the checks: still a profit if the borrow rate doubles, and a drop to liquidation of 5% or more.' },
-    { id: 'yellow', label: 'Risky', meaning: 'A profit today, but a loss if the borrow rate doubles, or a drop to liquidation below 5%.' },
+    { id: 'green', label: 'Passes', meaning: `Passes the checks: no loss if the borrow rate doubles, and a drop to liquidation of ${limit} or more.` },
+    { id: 'yellow', label: 'Risky', meaning: `A profit today, but a loss if the borrow rate doubles, or a drop to liquidation below ${limit}.` },
     { id: 'red', label: 'Loses', meaning: 'The profit is 0 or less.' },
-    { id: 'gray', label: 'Unknown', meaning: 'Some data is missing, so the profit is unknown.' },
+    { id: 'gray', label: 'Unknown', meaning: 'Some data is missing, so the profit or one of the checks is unknown.' },
   ]
   const meaning = $derived(filters.find((f) => f.id === selected)?.meaning)
 </script>

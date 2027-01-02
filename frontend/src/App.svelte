@@ -2,7 +2,7 @@
   import { loadLoops, type ScanResult } from './lib/api'
   import { filterLoops, type Filter } from './lib/color'
   import Filters from './components/Filters.svelte'
-  import { GAS_NOT_INCLUDED } from './lib/costs'
+  import { missingGasNote } from './lib/costs'
   import { formatAgo, formatGwei, formatWholeUsd } from './lib/format'
   import Highlights from './components/Highlights.svelte'
   import LoadingRows from './components/LoadingRows.svelte'
@@ -71,7 +71,7 @@
       <Highlights loops={result.loops} amount={result.amount} />
       <p class="summary">
         <span>{formatWholeUsd(result.amount)} at {result.leverage}x</span>
-        {#if !result.gas}<span>Profit before gas, {GAS_NOT_INCLUDED}</span>{/if}
+        {#if !result.gas}<span>{result.leverage === 1 ? '' : 'Profit before gas, '}{missingGasNote(result.leverage)}</span>{/if}
         <span>
           Hidden: {result.hidden.leverage_too_high} leverage too high, {result.hidden.loan_too_big} loan too big,
           {result.hidden.liquidated} would be liquidated
@@ -79,7 +79,7 @@
       </p>
       <Filters loops={result.loops} selected={filter} onselect={(chosen) => (filter = chosen)} />
       {#if shown.length > 0}
-        <LoopTable loops={shown} amount={result.amount} gas={result.gas} />
+        <LoopTable loops={shown} amount={result.amount} leverage={result.leverage} gas={result.gas} />
       {:else}
         <p class="message">{result.loops.length > 0 ? 'No loops in this group.' : 'No loops found for these inputs.'}</p>
       {/if}

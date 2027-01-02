@@ -204,9 +204,9 @@ same until expiry. These checks calculate the profit again with another rate:
 | Color | Meaning |
 | --- | --- |
 | Green | Still no loss at the 2x rate, and a drop to liquidation of 5% or more |
-| Yellow | A profit now, but it fails at least one of these two checks |
+| Yellow | A profit now, but it fails at least one of these two checks. The row says which. |
 | Red | The profit is 0 or less |
-| Gray | Some data is missing, so the profit is unknown |
+| Gray | Some data is missing, so the profit or one of the two checks is unknown |
 
 ### Which loops you see
 
@@ -235,7 +235,8 @@ This is not financial advice. Use it at your own risk.
 
 You need stable Rust and Node.js 24.
 
-New to the backend code? Start with [backend/README.md](backend/README.md).
+New to the code? Start with [backend/README.md](backend/README.md) or
+[frontend/README.md](frontend/README.md).
 
 Start the server:
 

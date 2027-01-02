@@ -11,6 +11,7 @@ const percents = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
 })
+const limits = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 })
 const gweis = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 2 })
 const dates = new Intl.DateTimeFormat('en-GB', {
   day: 'numeric',
@@ -35,6 +36,11 @@ export function formatWholeUsd(value: number): string {
 /** `value` is a fraction: 0.05 is 5%. */
 export function formatPercent(value: number | null): string {
   return value === null ? MISSING : withoutMinusZero(percents.format(value))
+}
+
+/** For a fixed limit in a text: 0.05 is "5%", not "5.0%". */
+export function formatLimit(value: number): string {
+  return limits.format(value)
 }
 
 /** Gas is often far below 1 gwei, so it keeps two digits instead of two decimals. */

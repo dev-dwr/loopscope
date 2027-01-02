@@ -1,18 +1,25 @@
 <script lang="ts">
   import type { Gas, Loop } from '../lib/api'
-  import { isLowMargin, loopColor } from '../lib/color'
+  import { isLowMargin, loopColor, MIN_MARGIN, riskReason } from '../lib/color'
   import { shownProfit, shownReturn } from '../lib/costs'
-  import { formatPercent, formatUsd, isNegativeUsd, shortPtName, shortToken } from '../lib/format'
+  import { formatLimit, formatPercent, formatUsd, isNegativeUsd, shortPtName, shortToken } from '../lib/format'
   import LoopDetails from './LoopDetails.svelte'
 
-  let { loops, amount, gas }: { loops: Loop[]; amount: number; gas: Gas | null } = $props()
+  interface Props {
+    loops: Loop[]
+    amount: number
+    leverage: number
+    gas: Gas | null
+  }
+  let { loops, amount, leverage, gas }: Props = $props()
 
   const meanings = {
     green: 'passes the checks',
     yellow: 'risky',
     red: 'loses money',
-    gray: 'profit unknown',
+    gray: 'unknown, some data is missing',
   }
+  const belowLimit = `below ${formatLimit(MIN_MARGIN)}`
   let openId = $state<string | null>(null)
 
   function toggle(id: string) {
@@ -39,12 +46,15 @@
             <button type="button" aria-expanded={openId === loop.market_id} onclick={() => toggle(loop.market_id)}>
               <span class="names">
                 <span class="name">{shortPtName(loop.pt)}</span>
-                <span class="rates">
-                  PT yield {formatPercent(loop.pt_yield)} · borrow {shortToken(loop.loan_token)} at {formatPercent(
-                    loop.apy_after_loan,
-                  )}
-                </span>
                 <span class="sr-only">{meanings[loopColor(loop)]}</span>
+                <span class="more">
+                  <span class="rates">
+                    PT yield {formatPercent(loop.pt_yield)} · borrow {shortToken(loop.loan_token)} at {formatPercent(
+                      loop.apy_after_loan,
+                    )}
+                  </span>
+                  {#if riskReason(loop)}<span class="reason">{riskReason(loop)}</span>{/if}
+                </span>
               </span>
             </button>
           </td>
@@ -54,13 +64,13 @@
           <td>
             {formatPercent(loop.drop_to_liquidation)}{#if isLowMargin(loop.drop_to_liquidation)}<strong
                 class="warning"
-                title="Below 5%"><span aria-hidden="true">!</span><span class="sr-only">, below 5%</span></strong
+                title={belowLimit}><span aria-hidden="true">!</span><span class="sr-only">, {belowLimit}</span></strong
               >{/if}
           </td>
         </tr>
         {#if openId === loop.market_id}
           <tr class="opened {loopColor(loop)}">
-            <td colspan="5"><LoopDetails {loop} {gas} /></td>
+            <td colspan="5"><LoopDetails {loop} {gas} {leverage} /></td>
           </tr>
         {/if}
       {/each}
@@ -177,7 +187,8 @@
     font-weight: 600;
     overflow-wrap: anywhere;
   }
-  .rates {
+  .more {
+    display: grid;
     color: var(--muted);
     font-size: 0.8125rem;
   }
@@ -227,13 +238,20 @@
     .row td {
       padding-bottom: 2.3rem;
     }
-    .rates {
+    /* One more line, for the reason. */
+    .row.yellow td {
+      padding-bottom: 3.425rem;
+    }
+    .more {
       position: absolute;
       right: 0.75rem;
       bottom: 0.9rem;
       left: 0.875rem;
-      overflow: hidden;
       font-size: 0.75rem;
+    }
+    .rates,
+    .reason {
+      overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
@@ -248,6 +266,9 @@
     }
     .row .profit {
       font-size: 0.9375rem;
+    }
+    .reason {
+      font-size: 0.6875rem;
     }
   }
 </style>
