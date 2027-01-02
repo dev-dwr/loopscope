@@ -1,5 +1,7 @@
 //code shared by the API clients
+pub mod archive;
 pub mod morpho;
+pub mod morpho_averages;
 pub mod pendle;
 pub mod rpc;
 

@@ -1,14 +1,20 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use backend::cache::ScanCache;
+use backend::cache::{ScanCache, ScanLock, wait_before_scan};
 use backend::clients::ApiError;
 use backend::scanner::{Hidden, Scan};
 use chrono::{DateTime, TimeDelta, Utc};
 use tokio::task::yield_now;
+use tokio::time::{Duration, Instant, timeout};
 
 fn start() -> DateTime<Utc> {
     "2027-01-01T00:00:00Z".parse().unwrap()
+}
+
+/// A clock that stands still at 20 seconds after a full minute.
+fn stopped_clock() -> DateTime<Utc> {
+    start() + TimeDelta::seconds(20)
 }
 
 /// Replaces the real scan. Counts how many scans ran, and how many ran together.
@@ -91,7 +97,7 @@ async fn same_inputs_at_the_same_time_scan_once() {
     assert_eq!(second.unwrap().now, start());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn different_inputs_scan_twice() {
     for (amount, leverage) in [(2_000.0, 5.0), (1_000.0, 6.0), (5.0, 1_000.0)] {
         // Arrange
@@ -107,7 +113,7 @@ async fn different_inputs_scan_twice() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn failed_scan_is_tried_again() {
     // Arrange
     let cache = ScanCache::new();
@@ -123,7 +129,7 @@ async fn failed_scan_is_tried_again() {
     assert_eq!(scanner.scans(), 2);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn different_inputs_at_the_same_time_scan_one_after_the_other() {
     // Arrange
     let cache = ScanCache::new();
@@ -139,4 +145,85 @@ async fn different_inputs_at_the_same_time_scan_one_after_the_other() {
     assert!(first.is_ok() && second.is_ok());
     assert_eq!(scanner.scans(), 2);
     assert_eq!(scanner.most_running(), 1);
+}
+
+// The wait for a new minute. With `start_paused`, a sleep only moves the test clock.
+
+#[test]
+fn a_scan_waits_if_another_one_ended_in_the_same_minute() {
+    // Arrange
+    let last_end = start() + TimeDelta::seconds(5);
+    let now = start() + TimeDelta::seconds(20);
+
+    // Act
+    let wait = wait_before_scan(Some(last_end), now);
+
+    // Assert: 40 seconds to the new minute, and one more in case the clocks differ.
+    assert_eq!(wait, Duration::from_secs(41));
+}
+
+#[test]
+fn a_scan_does_not_wait_in_a_new_minute_or_without_an_earlier_scan() {
+    // Arrange
+    let now = start() + TimeDelta::seconds(60);
+    let last_ends = [None, Some(start() + TimeDelta::seconds(59))];
+
+    // Act
+    let waits = last_ends.map(|last_end| wait_before_scan(last_end, now));
+
+    // Assert
+    assert_eq!(waits, [Duration::ZERO; 2]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_a_second_scan_waits_and_a_saved_result_does_not() {
+    // Arrange
+    let cache = ScanCache::with_lock(ScanLock::new(stopped_clock));
+    let scanner = FakeScanner::default();
+    let begin = Instant::now();
+
+    // Act
+    cache.get(1_000.0, 5.0, scanner.scan()).await.unwrap();
+    let after_first = begin.elapsed();
+    cache.get(1_000.0, 5.0, scanner.scan()).await.unwrap();
+    let after_saved = begin.elapsed();
+    cache.get(2_000.0, 5.0, scanner.scan()).await.unwrap();
+    let after_second = begin.elapsed();
+
+    // Assert
+    assert_eq!(after_first, Duration::ZERO);
+    assert_eq!(after_saved, Duration::ZERO);
+    assert!(after_second >= Duration::from_secs(41));
+}
+
+/// A failed scan has used the limit too.
+#[tokio::test(start_paused = true)]
+async fn a_scan_waits_after_a_failed_one() {
+    // Arrange
+    let cache = ScanCache::with_lock(ScanLock::new(stopped_clock));
+    let scanner = FakeScanner::default();
+    let begin = Instant::now();
+
+    // Act
+    let _ = cache.get(1_000.0, 5.0, scanner.failed_scan()).await;
+    cache.get(1_000.0, 5.0, scanner.scan()).await.unwrap();
+
+    // Assert
+    assert!(begin.elapsed() >= Duration::from_secs(41));
+}
+
+/// This happens when the browser closes the connection.
+#[tokio::test(start_paused = true)]
+async fn a_scan_waits_after_a_cancelled_one() {
+    // Arrange
+    let lock = ScanLock::new(stopped_clock);
+    let endless = lock.run(std::future::pending::<()>());
+    timeout(Duration::from_secs(5), endless).await.unwrap_err();
+    let begin = Instant::now();
+
+    // Act
+    lock.run(async {}).await;
+
+    // Assert
+    assert!(begin.elapsed() >= Duration::from_secs(41));
 }

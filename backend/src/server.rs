@@ -22,6 +22,7 @@ use crate::calc::{Gas, debt, profit_per_year};
 use crate::clients::ApiError;
 use crate::domain::{Offer, check_inputs, days_left, exact_days_left, parse_number};
 use crate::scanner::{Scan, scan};
+use crate::yield_server;
 
 pub const DEFAULT_ADDRESS: &str = "127.0.0.1:3000";
 
@@ -46,17 +47,20 @@ pub async fn serve(
 
 /// Serves the files in `static_dir` next to the API, if it is given.
 pub fn router(http: reqwest::Client, rpc_url: String, static_dir: Option<PathBuf>) -> Router {
+    let cache = ScanCache::new();
+    let yield_loops = yield_server::routes(http.clone(), rpc_url.clone(), cache.lock());
     let state = AppState {
         http,
         rpc_url,
-        cache: ScanCache::new(),
+        cache,
     };
     let api = Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/loops", get(loops))
         // Without this, unknown API addresses would go to the static files.
         .fallback(|| async { StatusCode::NOT_FOUND })
-        .with_state(state);
+        .with_state(state)
+        .merge(yield_loops);
     let app = Router::new().nest("/api", api);
     match static_dir {
         Some(dir) => app.fallback_service(ServeDir::new(dir)),
@@ -84,7 +88,7 @@ async fn loops(
     Ok(Json(LoopsResponse::new(&result, amount, leverage)))
 }
 
-fn number(query: &HashMap<String, String>, name: &str) -> Result<f64, ServerError> {
+pub(crate) fn number(query: &HashMap<String, String>, name: &str) -> Result<f64, ServerError> {
     let text = query
         .get(name)
         .ok_or_else(|| ServerError::BadInput(format!("{name} is missing")))?;
