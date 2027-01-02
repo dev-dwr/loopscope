@@ -35,22 +35,6 @@ To build the image from your local code instead, run `docker compose up --build`
 Open http://localhost:3000, then enter an amount and a leverage. Yield loops also
 need the days. A scan takes about a minute. Results are kept for 5 minutes.
 
-### Settings
-
-| Name | What it does | Default |
-| --- | --- | --- |
-| `ETH_RPC_URL` | The Ethereum node. Only used to read the gas price. | `https://ethereum-rpc.publicnode.com` |
-| `ARCHIVE_RPC_URL` | An Ethereum node with old blocks. Used to read what the yield tokens were worth in the past. | `https://gateway.tenderly.co/public/mainnet` |
-
-To use your own nodes, add `-e ETH_RPC_URL=https://your-node.example` or
-`-e ARCHIVE_RPC_URL=https://your-archive-node.example` to `docker run`, before
-the image name. With Docker Compose, put them in a `.env` file next to
-`compose.yaml`:
-
-```sh
-ETH_RPC_URL=https://your-node.example
-ARCHIVE_RPC_URL=https://your-archive-node.example
-```
 
 ## PT loops
 

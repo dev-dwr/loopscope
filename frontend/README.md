@@ -7,8 +7,6 @@ with their profit, costs and risk.
 - **Yield loops:** loops with yield-bearing stablecoins. You also enter the days, and it shows if the loan earns
   more than just holding the token.
 
-It is plain Svelte 5 with Vite and TypeScript. There is no SvelteKit, because there is only one page, and no
-UI library.
 
 ## Components
 
@@ -35,8 +33,6 @@ flowchart TD
     api -->|/api/loops, /api/yield-loops| backend([Backend])
 ```
 
-Left out to keep it small: most components also use the plain functions in `lib/`. There, `color.ts` uses
-`costs.ts`, and `costs.ts` uses `format.ts`. `yieldColor.ts` and `yieldCosts.ts` build on these three.
 
 ## What happens when you press Scan
 
@@ -79,11 +75,6 @@ The yield tab works the same way, with these differences:
 | Open row: `openId` | `LoopTable`, `YieldTable` | Nobody else needs it. Only one row per tab can be open. |
 | Typed inputs | `ScanForm`, `YieldForm` | Sent with `onscan`. Results use the inputs in `result`, because the fields can change later. |
 
-Data goes down as props and comes back through callbacks. There are no stores. The open row is forgotten when
-the table disappears: on a new scan, or when a filter has no loops.
-
-Both tabs are always on the page, and the other one is only hidden. So each keeps its inputs, its result and its
-open row, and a scan goes on while you look at the other tab.
 
 ## Files
 
@@ -147,20 +138,6 @@ The two tabs have different color rules. Green on one tab does not mean the same
 - **Missing values:** `null` in the JSON means that there is no value. At 1x this is normal for the gas and the
   break-even rate, because there is no loan. The page then says that there is no loop and no gas estimate.
 
-## Rules
-
-- **The backend is the only source of the profit.** Two places with the same formula could disagree. The page
-  does only small math: the return (profit / amount), minus signs for costs, and the preview in `ScanForm`.
-- **`null` is shown as "-", never as 0.** A 0 would look like a real value.
-- **An unknown check never passes.** Green must mean that all checks were really made.
-- **Formatting and status rules are plain functions in `lib/`.** So they can be tested without a browser.
-- **Old results disappear when a new scan starts.** Otherwise they could be mistaken for the new inputs.
-- **Colors are CSS variables in `app.css`.** So you change a color in one place. Exception: `favicon.svg`.
-- **Color should not be the only sign of a status.** Not everyone can see the difference. On the PT tab,
-  filters have words, risky rows show the reason, and every row has a hidden text for screen readers. On the
-  yield tab, every row shows its reason or "Loan pays off".
-  Exception on the PT tab: a gray row with a known profit does not say which check is missing. The current
-  backend should never send one.
 
 ## Development
 
@@ -171,9 +148,6 @@ npm ci
 npm run dev   # http://localhost:5173
 ```
 
-The page always calls `/api` on its own address. In development, Vite passes these calls to the backend at
-`http://127.0.0.1:3000`. In Docker there is no Vite server: the image has the built files, and the backend
-serves them next to the API.
 
 ## Tests and checks
 
@@ -183,7 +157,3 @@ npm test                           # all tests
 npm test -- tests/color.test.ts    # one file
 npm run build                      # writes dist/
 ```
-
-GitHub runs the check, the tests and the build. Tested: the status rules, the filter, the lists of costs, the
-days to beat holding, the names of the yield loops and the formatting. Not tested: the components, both
-`scan()` functions, `api.ts` and `yieldApi.ts`. Check changes there in the browser, also at phone width.

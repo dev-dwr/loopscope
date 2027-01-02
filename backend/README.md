@@ -206,34 +206,3 @@ scan.
 cargo test                # all tests
 cargo test --test costs   # only tests/costs.rs
 ```
-
-## How to change things
-
-**A new column**
-1. Put new math in `calc`, and call it from a method on `Offer` in `domain.rs`.
-2. If it needs new data, add an `Option` field to `Offer` and fill it in `scanner.rs`.
-3. Add the field to `LoopJson` in `server.rs`, and to `tests/server.rs`.
-4. Add it to `frontend/src/lib/api.ts`, then show it in `LoopTable.svelte` or `LoopDetails.svelte`.
-
-**A new API call**
-1. In `clients/`, add a `Raw...` type, a `parse_*` and a `load_*` function.
-2. Test the parsing in `tests/clients.rs`, also with missing and bad values.
-3. Call it in `scanner.rs`. Use `load_all` for many requests. On an error, log a warning and keep `None`.
-
-**A new stress test**
-1. For another borrow rate, copy `profit_at_double_rate` in `domain.rs`. It uses `profit_at_rate`. For
-   anything else, put the math in `calc/stress.rs`.
-2. Test it in `tests/costs.rs`, then add the column from step 3 above.
-
-**How to add a token**
-1. Check on-chain that the address has the right `symbol()`.
-2. If the contract has `convertToAssets`, use the token's own address and `CONVERT_TO_ASSETS`. The base asset
-   is the symbol of the token in `asset()`.
-3. If not, use the oracle of one of its Morpho markets and `ORACLE_PRICE`. Check what the oracle counts in,
-   and that it already existed 90 days ago.
-4. Check how long it takes to get out without a swap, on-chain and in the issuer's docs. End `exit_wait` with
-   `(checked YYYY-MM-DD)`. A test needs this.
-5. Add it to `YIELD_TOKENS` in `yield_tokens.rs`, with the base asset as a comment and all addresses in lower
-   case. Also change the array length.
-6. If it uses an oracle, also change the test `only_reusd_is_read_from_an_oracle`.
-7. Run `cargo test` and a real scan, then add the token to the list in the main README.
