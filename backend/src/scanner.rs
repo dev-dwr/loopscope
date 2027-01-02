@@ -51,7 +51,7 @@ pub struct Hidden {
     pub liquidated: usize,
 }
 
-/// Fails only if a market list can't be loaded. Other missing values stay unknown.
+/// Fails only if a market list can't be loaded or has no readable market. Other missing values stay unknown.
 pub(crate) async fn scan(
     http: &reqwest::Client,
     rpc_url: &str,
@@ -291,15 +291,12 @@ async fn add_swaps(
         .cloned()
         .chain([USDC.to_string()])
         .collect();
-    let prices = match pendle::load_prices(http, &addresses).await {
-        Ok(prices) => prices,
-        Err(error) => {
-            warn!("Could not load Pendle prices: {error}");
-            return;
-        }
-    };
+    let prices = pendle::load_prices(http, &addresses).await;
     for address in addresses.iter().filter(|a| !prices.contains_key(*a)) {
-        warn!("Pendle has no price for token {address}");
+        warn!("No Pendle price for token {address}");
+    }
+    if prices.is_empty() {
+        return;
     }
 
     let oracle_prices = load_oracle_prices(http, &offers).await;

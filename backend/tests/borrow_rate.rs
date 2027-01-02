@@ -88,6 +88,20 @@ fn borrow_apy_at_95_percent_uses_2_5_times_the_target_rate() {
     assert_close(result, 0.105171);
 }
 
+/// A real market, for which Morpho itself reported a borrow APY of 7.7547%.
+#[test]
+fn borrow_apy_of_a_real_market_is_close_to_what_morpho_reports() {
+    // Arrange
+    let utilization = utilization(20_275_839_273_844, 22_161_174_307_643);
+    let rate_at_target = 1.635960782e-9;
+
+    // Act
+    let result = borrow_apy(utilization, rate_at_target);
+
+    // Assert
+    assert!((result - 0.077547).abs() < 1e-4, "got {result}");
+}
+
 // apy_from_growth
 
 /// 10% in half a year is 21% in a year, because 1.1 x 1.1 = 1.21.

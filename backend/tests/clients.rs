@@ -15,7 +15,6 @@ const TOKEN_JSON: &str = include_str!("fixtures/token.json");
 fn pendle_market() -> PendleMarket {
     PendleMarket {
         name: "USDe".to_string(),
-        address: "0x01".to_string(),
         expiry: "2027-05-31T00:00:00Z".parse().unwrap(),
         pt: "0xab".to_string(),
         pt_yield: None,
@@ -129,6 +128,36 @@ fn morpho_with_1000_markets_is_incomplete() {
     assert!(matches!(result, Err(ApiError::Incomplete { .. })));
 }
 
+#[test]
+fn morpho_skips_markets_that_cannot_be_read() {
+    // Arrange
+    let good = r#"{"market_id":"good","loan_token":"0x2","collateral_token":"0x3","oracle_address":"0x4","lltv_wad":"0"}"#;
+    let bad_lltv = good.replace(r#""lltv_wad":"0""#, r#""lltv_wad":"abc""#);
+    let no_oracle = good.replace(r#""oracle_address":"0x4","#, "");
+    let json = format!(r#"{{"data":[{bad_lltv},{no_oracle},{{}},null,{good}]}}"#);
+
+    // Act
+    let markets = morpho::parse_markets(&json).unwrap();
+
+    // Assert
+    assert_eq!(markets.len(), 1);
+    assert_eq!(markets[0].market_id, "good");
+}
+
+#[test]
+fn morpho_without_a_readable_market_is_an_error() {
+    // Arrange
+    let jsons = [r#"{"data":[]}"#, r#"{"data":[{"market_id":"0x1"}]}"#];
+
+    // Act
+    let results = jsons.map(morpho::parse_markets);
+
+    // Assert
+    for result in results {
+        assert!(matches!(result, Err(ApiError::NoMarkets { .. })));
+    }
+}
+
 fn morpho_json_with(count: usize) -> String {
     let market = r#"{"market_id":"0x1","loan_token":"0x2","collateral_token":"0x3","oracle_address":"0x4","lltv_wad":"0"}"#;
     format!(r#"{{"data":[{}]}}"#, vec![market; count].join(","))
@@ -185,9 +214,9 @@ fn token_rejects_bad_json() {
     assert!(matches!(result, Err(ApiError::Json(_))));
 }
 
-/// A real response, for which Morpho itself reported a borrow APY of 7.7547%.
+/// A real response.
 #[test]
-fn state_is_read_with_its_borrow_apy() {
+fn state_is_read() {
     // Arrange
     let json = r#"{"data":{"total_supply_assets":"22161174307643","total_borrow_assets":"20275839273844","rate_at_target_per_second_wad":"1635960782"}}"#;
 
@@ -197,7 +226,6 @@ fn state_is_read_with_its_borrow_apy() {
     // Assert
     assert_eq!(state.total_supply, 22_161_174_307_643);
     assert_eq!(state.total_borrow, 20_275_839_273_844);
-    assert!((state.borrow_apy - 0.077547).abs() < 1e-4);
     assert_eq!(state.rate_at_target, 1.635960782e-9);
 }
 
@@ -311,12 +339,9 @@ fn pendle_page_is_read() {
 
     // Assert
     assert_eq!(page.total, 527);
+    assert_eq!(page.received, 1);
     assert_eq!(page.markets.len(), 1);
     assert_eq!(page.markets[0].name, "USDe");
-    assert_eq!(
-        page.markets[0].address,
-        "0x00b0d4645233b74fd84f39ea3df52bd0202a1448"
-    );
     assert_eq!(
         page.markets[0].expiry,
         "2027-05-31T00:00:00Z".parse::<DateTime<Utc>>().unwrap()
@@ -396,31 +421,92 @@ fn pendle_rejects_bad_json() {
 #[test]
 fn pendle_is_done_only_when_total_is_reached() {
     // Arrange
-    let mut markets = Vec::new();
+    let mut list = pendle::PendleList::default();
     let pages = [1, 2].map(|_| pendle::PendlePage {
         total: 2,
+        received: 1,
         markets: vec![pendle_market()],
     });
 
     // Act
-    let done = pages.map(|page| pendle::add_page(&mut markets, page).unwrap());
+    let done = pages.map(|page| list.add_page(page).unwrap());
 
     // Assert
     assert_eq!(done, [false, true]);
-    assert_eq!(markets.len(), 2);
+    assert_eq!(list.markets.len(), 2);
+}
+
+#[test]
+fn pendle_skips_markets_that_cannot_be_read_but_counts_them() {
+    // Arrange
+    let good =
+        r#"{"name":"good","address":"0x1","expiry":"2027-05-31T00:00:00.000Z","pt":"1-0x2"}"#;
+    let bad_expiry = good.replace("2027-05-31T00:00:00.000Z", "soon");
+    let no_pt = good.replace(r#","pt":"1-0x2""#, "");
+    let json = format!(r#"{{"total":5,"results":[{bad_expiry},{no_pt},{{}},null,{good}]}}"#);
+
+    // Act
+    let page = pendle::parse_page(&json).unwrap();
+
+    // Assert
+    assert_eq!(page.received, 5);
+    assert_eq!(page.markets.len(), 1);
+    assert_eq!(page.markets[0].name, "good");
+}
+
+/// The first page has nothing readable, but the list goes on and is complete.
+#[test]
+fn pendle_list_is_complete_when_some_markets_cannot_be_read() {
+    // Arrange
+    let mut list = pendle::PendleList::default();
+    let pages = [vec![], vec![pendle_market()]].map(|markets| pendle::PendlePage {
+        total: 4,
+        received: 2,
+        markets,
+    });
+
+    // Act
+    let done = pages.map(|page| list.add_page(page).unwrap());
+
+    // Assert
+    assert_eq!(done, [false, true]);
+    assert_eq!(list.received, 4);
+    assert_eq!(list.markets.len(), 1);
+}
+
+#[test]
+fn pendle_without_a_readable_market_is_an_error() {
+    // Arrange
+    let pages = [0, 2].map(|count| pendle::PendlePage {
+        total: count,
+        received: count,
+        markets: vec![],
+    });
+
+    // Act
+    let results = pages.map(|page| pendle::PendleList::default().add_page(page));
+
+    // Assert
+    for result in results {
+        assert!(matches!(result, Err(ApiError::NoMarkets { .. })));
+    }
 }
 
 #[test]
 fn pendle_empty_page_before_total_is_incomplete() {
     // Arrange
-    let mut markets = vec![pendle_market()];
+    let mut list = pendle::PendleList {
+        received: 1,
+        markets: vec![pendle_market()],
+    };
     let empty_page = pendle::PendlePage {
         total: 2,
+        received: 0,
         markets: vec![],
     };
 
     // Act
-    let result = pendle::add_page(&mut markets, empty_page);
+    let result = list.add_page(empty_page);
 
     // Assert
     assert!(matches!(result, Err(ApiError::Incomplete { .. })));
@@ -461,6 +547,25 @@ fn prices_of_27_tokens_need_two_requests() {
     let sent: BTreeSet<String> = requests.concat().iter().map(|id| id.to_string()).collect();
     let expected: BTreeSet<String> = addresses.iter().map(|a| format!("1-{a}")).collect();
     assert_eq!(sent, expected);
+}
+
+#[test]
+fn a_failed_price_request_keeps_the_prices_of_the_others() {
+    // Arrange
+    let groups = [
+        r#"{"prices":{"1-0xaa":1.5}}"#,
+        "not json",
+        r#"{"prices":{"1-0xbb":2.5}}"#,
+    ]
+    .map(pendle::parse_prices);
+
+    // Act
+    let prices = pendle::merge_prices(groups.into());
+
+    // Assert
+    assert_eq!(prices.len(), 2);
+    assert_eq!(prices["0xaa"], 1.5);
+    assert_eq!(prices["0xbb"], 2.5);
 }
 
 #[test]

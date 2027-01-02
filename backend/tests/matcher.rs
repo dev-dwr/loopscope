@@ -20,10 +20,9 @@ fn morpho(market_id: &str, collateral_token: &str) -> MorphoMarket {
     }
 }
 
-fn pendle(address: &str, pt: &str) -> PendleMarket {
+fn pendle(pt: &str) -> PendleMarket {
     PendleMarket {
         name: "USDe".to_string(),
-        address: address.to_string(),
         expiry: now() + TimeDelta::days(30),
         pt: pt.to_string(),
         pt_yield: Some(0.05),
@@ -33,7 +32,7 @@ fn pendle(address: &str, pt: &str) -> PendleMarket {
 }
 
 fn matched(market_id: &str, time_left: TimeDelta) -> MatchedMarket {
-    let mut pendle = pendle("p1", "0xaa");
+    let mut pendle = pendle("0xaa");
     pendle.expiry = now() + time_left;
     MatchedMarket {
         morpho: morpho(market_id, "0xaa"),
@@ -54,21 +53,21 @@ fn market_ids(matches: &[MatchedMarket]) -> Vec<&str> {
 fn same_pt_is_matched_and_the_rest_is_dropped() {
     // Arrange
     let morpho = vec![morpho("m1", "0xaa"), morpho("m2", "0xbb")];
-    let pendle = vec![pendle("p1", "0xaa"), pendle("p2", "0xcc")];
+    let pendle = vec![pendle("0xaa"), pendle("0xcc")];
 
     // Act
     let result = match_markets(morpho, pendle);
 
     // Assert
     assert_eq!(market_ids(&result), ["m1"]);
-    assert_eq!(result[0].pendle.address, "p1");
+    assert_eq!(result[0].pendle.pt, "0xaa");
 }
 
 #[test]
 fn different_addresses_give_no_match() {
     // Arrange
     let morpho = vec![morpho("m1", "0xaa")];
-    let pendle = vec![pendle("p1", "0xbb")];
+    let pendle = vec![pendle("0xbb")];
 
     // Act
     let result = match_markets(morpho, pendle);
@@ -81,7 +80,7 @@ fn different_addresses_give_no_match() {
 fn every_morpho_market_with_the_same_pt_is_kept() {
     // Arrange
     let morpho = vec![morpho("m1", "0xaa"), morpho("m2", "0xaa")];
-    let pendle = vec![pendle("p1", "0xaa")];
+    let pendle = vec![pendle("0xaa")];
 
     // Act
     let result = match_markets(morpho, pendle);
@@ -372,7 +371,6 @@ fn state(decimals: u32) -> MarketState {
     MarketState {
         total_supply: 10_000 * one_token,
         total_borrow: 5_000 * one_token,
-        borrow_apy: 0.03,
         rate_at_target: 0.04 / (365.0 * 24.0 * 60.0 * 60.0),
     }
 }

@@ -67,7 +67,6 @@ fn offer() -> Offer {
             },
             pendle: PendleMarket {
                 name: "siUSD".to_string(),
-                address: "0xp1".to_string(),
                 expiry: "2027-01-07T00:00:00Z".parse().unwrap(),
                 pt: "0xaa".to_string(),
                 pt_yield: None,

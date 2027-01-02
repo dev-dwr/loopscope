@@ -33,7 +33,6 @@ pub struct MorphoMarket {
 #[derive(Debug, Clone)]
 pub struct PendleMarket {
     pub name: String,
-    pub address: String,
     pub expiry: DateTime<Utc>,
     pub pt: String,
     pub pt_yield: Option<f64>,
@@ -61,7 +60,6 @@ pub struct Token {
 pub struct MarketState {
     pub total_supply: u128,
     pub total_borrow: u128,
-    pub borrow_apy: f64,
     /// Per second, as a fraction.
     pub rate_at_target: f64,
 }

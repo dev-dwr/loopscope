@@ -235,6 +235,8 @@ This is not financial advice. Use it at your own risk.
 
 You need stable Rust and Node.js 24.
 
+New to the backend code? Start with [backend/README.md](backend/README.md).
+
 Start the server:
 
 ```sh

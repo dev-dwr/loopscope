@@ -4,8 +4,9 @@ use std::collections::{BTreeSet, HashMap};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::json;
+use tracing::warn;
 
-use super::{ApiError, get_text, post_json};
+use super::{ApiError, get_text, post_json, read_markets};
 use crate::domain::{PendleMarket, Token, normalize_address};
 
 /// The most markets Pendle allows per page.
@@ -17,14 +18,13 @@ const QUOTE_RECEIVER: &str = "0x000000000000000000000000000000000000dEaD";
 #[derive(Deserialize)]
 struct RawPage {
     total: usize,
-    results: Vec<RawMarket>,
+    results: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawMarket {
     name: String,
-    address: String,
     expiry: DateTime<Utc>,
     pt: String,
     underlying_asset: Option<String>,
@@ -118,68 +118,82 @@ pub struct Quote {
 #[derive(Debug)]
 pub struct PendlePage {
     pub total: usize,
+    /// How many markets the page had, also the ones that could not be read.
+    pub received: usize,
     pub markets: Vec<PendleMarket>,
 }
 
+/// Markets that can't be read are skipped, but still count as received.
 pub fn parse_page(json: &str) -> Result<PendlePage, ApiError> {
     let raw: RawPage = serde_json::from_str(json)?;
-    let markets = raw
-        .results
-        .into_iter()
-        .map(|market| {
-            let details = market.details.unwrap_or_default();
-            // Some underlying assets only exist for accounting, and can't be redeemed or swapped.
-            let payout_token = market
-                .underlying_asset
-                .map(|token| normalize_address(&token))
-                .filter(|token| {
-                    let mut outputs = market.output_tokens.iter();
-                    outputs.any(|output| normalize_address(output) == *token)
-                });
-            let payout_rate = market
-                .market_info
-                .and_then(|info| info.conversion_rate)
-                .and_then(|conversion| conversion.rate);
-            PendleMarket {
-                name: market.name,
-                address: normalize_address(&market.address),
-                expiry: market.expiry,
-                pt: normalize_address(&market.pt),
-                pt_yield: details.implied_apy,
-                payout_token,
-                payout_rate,
-            }
+    let received = raw.results.len();
+    let markets = read_markets("Pendle", "address", raw.results, |market: RawMarket| {
+        let details = market.details.unwrap_or_default();
+        // Some underlying assets only exist for accounting, and can't be redeemed or swapped.
+        let payout_token = market
+            .underlying_asset
+            .map(|token| normalize_address(&token))
+            .filter(|token| {
+                let mut outputs = market.output_tokens.iter();
+                outputs.any(|output| normalize_address(output) == *token)
+            });
+        let payout_rate = market
+            .market_info
+            .and_then(|info| info.conversion_rate)
+            .and_then(|conversion| conversion.rate);
+        Ok(PendleMarket {
+            name: market.name,
+            expiry: market.expiry,
+            pt: normalize_address(&market.pt),
+            pt_yield: details.implied_apy,
+            payout_token,
+            payout_rate,
         })
-        .collect();
+    });
     Ok(PendlePage {
         total: raw.total,
+        received,
         markets,
     })
 }
 
-/// Adds a page to the list. Returns true when the list is complete.
-pub fn add_page(markets: &mut Vec<PendleMarket>, page: PendlePage) -> Result<bool, ApiError> {
-    if page.markets.is_empty() && markets.len() < page.total {
-        return Err(ApiError::Incomplete {
-            api: "Pendle",
-            loaded: markets.len(),
-        });
+/// The markets of all pages so far.
+#[derive(Debug, Default)]
+pub struct PendleList {
+    /// Also counts the markets that could not be read.
+    pub received: usize,
+    pub markets: Vec<PendleMarket>,
+}
+
+impl PendleList {
+    /// Returns true when the list is complete. Fails if no market of a complete list can be read.
+    pub fn add_page(&mut self, page: PendlePage) -> Result<bool, ApiError> {
+        if page.received == 0 && self.received < page.total {
+            return Err(ApiError::Incomplete {
+                api: "Pendle",
+                loaded: self.received,
+            });
+        }
+        self.received += page.received;
+        self.markets.extend(page.markets);
+        let is_complete = self.received >= page.total;
+        if is_complete && self.markets.is_empty() {
+            return Err(ApiError::NoMarkets { api: "Pendle" });
+        }
+        Ok(is_complete)
     }
-    markets.extend(page.markets);
-    Ok(markets.len() >= page.total)
 }
 
 /// Loads every page of Ethereum markets.
 pub async fn load_markets(http: &reqwest::Client) -> Result<Vec<PendleMarket>, ApiError> {
-    let mut markets = Vec::new();
+    let mut list = PendleList::default();
     loop {
         let url = format!(
             "https://api-v2.pendle.finance/core/v2/markets/all?chainId=1&limit={LIMIT}&skip={}",
-            markets.len()
+            list.received
         );
-        let page = parse_page(&get_text(http, &url).await?)?;
-        if add_page(&mut markets, page)? {
-            return Ok(markets);
+        if list.add_page(parse_page(&get_text(http, &url).await?)?)? {
+            return Ok(list.markets);
         }
     }
 }
@@ -277,15 +291,27 @@ pub fn price_urls(addresses: &BTreeSet<String>) -> Vec<String> {
         .collect()
 }
 
+/// Joins the prices of all requests. A failed request is left out with a warning.
+pub fn merge_prices(results: Vec<Result<HashMap<String, f64>, ApiError>>) -> HashMap<String, f64> {
+    let mut prices = HashMap::new();
+    for result in results {
+        match result {
+            Ok(group) => prices.extend(group),
+            Err(error) => warn!("Could not load a group of Pendle prices: {error}"),
+        }
+    }
+    prices
+}
+
+/// What can't be loaded is left out.
 pub async fn load_prices(
     http: &reqwest::Client,
     addresses: &BTreeSet<String>,
-) -> Result<HashMap<String, f64>, ApiError> {
+) -> HashMap<String, f64> {
     let requests = price_urls(addresses)
         .into_iter()
         .map(|url| async move { parse_prices(&get_text(http, &url).await?) });
-    let prices = futures::future::try_join_all(requests).await?;
-    Ok(prices.into_iter().flatten().collect())
+    merge_prices(futures::future::join_all(requests).await)
 }
 
 /// Only asks for a quote. Nothing is signed or sent to the chain.

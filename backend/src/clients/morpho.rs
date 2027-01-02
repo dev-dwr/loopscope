@@ -1,8 +1,7 @@
 //morpho api
 use serde::Deserialize;
 
-use super::{ApiError, get_text};
-use crate::calc::{borrow_apy, utilization};
+use super::{ApiError, get_text, read_markets};
 use crate::domain::{DebtPoint, MarketState, MorphoMarket, Token, normalize_address};
 
 const LIMIT: usize = 1000;
@@ -12,7 +11,7 @@ const WAD: f64 = 1e18;
 
 #[derive(Deserialize)]
 struct RawResponse {
-    data: Vec<RawMarket>,
+    data: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -80,6 +79,7 @@ struct RawDebtPoint {
 }
 
 /// A full response means there may be more markets, so it counts as incomplete.
+/// Markets that can't be read are skipped. Fails if none can be read.
 pub fn parse_markets(json: &str) -> Result<Vec<MorphoMarket>, ApiError> {
     let raw: RawResponse = serde_json::from_str(json)?;
     if raw.data.len() >= LIMIT {
@@ -88,18 +88,19 @@ pub fn parse_markets(json: &str) -> Result<Vec<MorphoMarket>, ApiError> {
             loaded: raw.data.len(),
         });
     }
-    raw.data
-        .into_iter()
-        .map(|market| {
-            Ok(MorphoMarket {
-                loan_token: normalize_address(&market.loan_token),
-                collateral_token: normalize_address(&market.collateral_token),
-                oracle: normalize_address(&market.oracle_address),
-                max_ltv: parse_lltv(&market.lltv_wad)?,
-                market_id: market.market_id,
-            })
+    let markets = read_markets("Morpho", "market_id", raw.data, |market: RawMarket| {
+        Ok(MorphoMarket {
+            loan_token: normalize_address(&market.loan_token),
+            collateral_token: normalize_address(&market.collateral_token),
+            oracle: normalize_address(&market.oracle_address),
+            max_ltv: parse_lltv(&market.lltv_wad)?,
+            market_id: market.market_id,
         })
-        .collect()
+    });
+    if markets.is_empty() {
+        return Err(ApiError::NoMarkets { api: "Morpho" });
+    }
+    Ok(markets)
 }
 
 /// Turns "915000000000000000" into 0.915.
@@ -120,14 +121,10 @@ pub fn parse_token(json: &str) -> Result<Token, ApiError> {
 
 pub fn parse_state(json: &str) -> Result<MarketState, ApiError> {
     let raw: RawStateResponse = serde_json::from_str(json)?;
-    let total_supply = parse_whole(raw.data.total_supply_assets)?;
-    let total_borrow = parse_whole(raw.data.total_borrow_assets)?;
-    let rate_at_target = parse_whole(raw.data.rate_at_target_per_second_wad)? as f64 / WAD;
     Ok(MarketState {
-        total_supply,
-        total_borrow,
-        borrow_apy: borrow_apy(utilization(total_borrow, total_supply), rate_at_target),
-        rate_at_target,
+        total_supply: parse_whole(raw.data.total_supply_assets)?,
+        total_borrow: parse_whole(raw.data.total_borrow_assets)?,
+        rate_at_target: parse_whole(raw.data.rate_at_target_per_second_wad)? as f64 / WAD,
     })
 }
 

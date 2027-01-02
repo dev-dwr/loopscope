@@ -30,7 +30,6 @@ fn offer() -> Offer {
             },
             pendle: PendleMarket {
                 name: "apxUSD".to_string(),
-                address: "p1".to_string(),
                 expiry: "2027-05-20T00:00:00Z".parse().unwrap(),
                 pt: "0xaa".to_string(),
                 pt_yield: Some(0.1),
