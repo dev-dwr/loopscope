@@ -21,8 +21,16 @@ Open a loop to see every cost and risk:
 ## Start with Docker
 
 ```sh
-docker compose up --build
+docker run --rm -p 127.0.0.1:3000:3000 ghcr.io/dev-dwr/loopscope
 ```
+
+Or with Docker Compose, from a clone of this repository:
+
+```sh
+docker compose up
+```
+
+To build the image from your local code instead, run `docker compose up --build`.
 
 Open http://localhost:3000, then enter an amount and a leverage. A scan takes
 about a minute. Results are kept for 5 minutes.
@@ -33,7 +41,9 @@ about a minute. Results are kept for 5 minutes.
 | --- | --- | --- |
 | `ETH_RPC_URL` | The Ethereum node. Only used to read the gas price. | `https://ethereum-rpc.publicnode.com` |
 
-To use your own node, put this in a `.env` file next to `compose.yaml`:
+To use your own node, add `-e ETH_RPC_URL=https://your-node.example` to
+`docker run`, before the image name. With Docker Compose, put this in a `.env`
+file next to `compose.yaml`:
 
 ```sh
 ETH_RPC_URL=https://your-node.example

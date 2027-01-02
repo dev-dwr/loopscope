@@ -1,5 +1,6 @@
 services:
   loopscope:
+    image: ghcr.io/dev-dwr/loopscope
     build: .
     init: true
     ports:

@@ -22,6 +22,9 @@ RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 
 # 3. The final image: has CA certificates, no shell, and does not run as root
 FROM gcr.io/distroless/cc-debian13:nonroot
+LABEL org.opencontainers.image.source="https://github.com/dev-dwr/loopscope" \
+      org.opencontainers.image.description="Finds Pendle PT loops on Morpho and shows their profit after all costs, and their risk" \
+      org.opencontainers.image.licenses="MIT"
 COPY --from=backend /app/target/release/backend /usr/local/bin/loopscope
 COPY --from=frontend /app/dist /srv/static
 ENV STATIC_DIR=/srv/static LISTEN_ADDR=0.0.0.0:3000
