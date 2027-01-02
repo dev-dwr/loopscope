@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::thread;
@@ -438,6 +439,28 @@ fn prices_are_read_by_normalized_address() {
     // Assert
     assert_eq!(prices.len(), 1);
     assert_eq!(prices["0xab"], 0.9675);
+}
+
+#[test]
+fn prices_of_27_tokens_need_two_requests() {
+    // Arrange
+    let addresses: BTreeSet<String> = (0..27).map(|i| format!("0x{i:040x}")).collect();
+
+    // Act
+    let urls = pendle::price_urls(&addresses);
+
+    // Assert
+    let requests: Vec<Vec<&str>> = urls
+        .iter()
+        .map(|url| url.split_once("?ids=").unwrap().1.split(',').collect())
+        .collect();
+    let sizes: Vec<usize> = requests.iter().map(Vec::len).collect();
+    assert_eq!(sizes, [20, 7]);
+
+    // The sizes add up to 27, so an equal set means no id is lost or repeated.
+    let sent: BTreeSet<String> = requests.concat().iter().map(|id| id.to_string()).collect();
+    let expected: BTreeSet<String> = addresses.iter().map(|a| format!("1-{a}")).collect();
+    assert_eq!(sent, expected);
 }
 
 #[test]

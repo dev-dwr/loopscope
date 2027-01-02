@@ -261,16 +261,31 @@ fn pendle_input(contract: &serde_json::Value) -> Option<String> {
         .map(normalize_address)
 }
 
+/// Pendle rejects a price request with more ids than this.
+const MAX_PRICE_IDS: usize = 20;
+
+/// One URL per request, because Pendle limits the ids in each.
+pub fn price_urls(addresses: &BTreeSet<String>) -> Vec<String> {
+    let ids: Vec<String> = addresses.iter().map(|a| format!("1-{a}")).collect();
+    ids.chunks(MAX_PRICE_IDS)
+        .map(|ids| {
+            format!(
+                "https://api-v2.pendle.finance/core/v1/prices/assets?ids={}",
+                ids.join(",")
+            )
+        })
+        .collect()
+}
+
 pub async fn load_prices(
     http: &reqwest::Client,
     addresses: &BTreeSet<String>,
 ) -> Result<HashMap<String, f64>, ApiError> {
-    let ids: Vec<String> = addresses.iter().map(|a| format!("1-{a}")).collect();
-    let url = format!(
-        "https://api-v2.pendle.finance/core/v1/prices/assets?ids={}",
-        ids.join(",")
-    );
-    parse_prices(&get_text(http, &url).await?)
+    let requests = price_urls(addresses)
+        .into_iter()
+        .map(|url| async move { parse_prices(&get_text(http, &url).await?) });
+    let prices = futures::future::try_join_all(requests).await?;
+    Ok(prices.into_iter().flatten().collect())
 }
 
 /// Only asks for a quote. Nothing is signed or sent to the chain.
