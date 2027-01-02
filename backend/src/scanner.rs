@@ -58,12 +58,24 @@ pub(crate) async fn scan(
     amount_usd: f64,
     leverage: f64,
 ) -> Result<Scan, ApiError> {
-    let loan_usd = debt(amount_usd, leverage);
-    let my_ltv = ltv(leverage);
-
     let matches = load_matches(http).await?;
     let now = Utc::now();
     let markets = select_markets(matches, now, MIN_DAYS);
+
+    Ok(scan_markets(http, rpc_url, markets, now, amount_usd, leverage).await)
+}
+
+/// Adds the numbers to any list of markets. Missing values stay unknown.
+pub async fn scan_markets(
+    http: &reqwest::Client,
+    rpc_url: &str,
+    markets: Vec<MatchedMarket>,
+    now: DateTime<Utc>,
+    amount_usd: f64,
+    leverage: f64,
+) -> Scan {
+    let loan_usd = debt(amount_usd, leverage);
+    let my_ltv = ltv(leverage);
 
     info!("Loading tokens, rates and prices");
     let mut addresses = token_addresses(&markets);
@@ -88,7 +100,7 @@ pub(crate) async fn scan(
     add_average_rates(http, &mut selection.offers, &tokens).await;
     sort_by_profit(&mut selection.offers, amount_usd);
 
-    Ok(Scan {
+    Scan {
         offers: selection.offers,
         tokens,
         gas,
@@ -98,7 +110,7 @@ pub(crate) async fn scan(
             liquidated,
         },
         now,
-    })
+    }
 }
 
 /// Runs the requests, at most `PARALLEL` at a time. The results keep the order of the requests.
